@@ -819,6 +819,18 @@ Output events are JSONL on stdout. The canonical final-output field is `turn.com
 
 ---
 
+## 2026-11-03 — Recipe tests passed locally, failed in CI: no `.git` or `docs/` in the test image
+
+*Summary:* The new `just migrate` behaviour tests (running the real recipe against a stub `docker`) passed in a git checkout but failed in CI with `fatal: not a git repository` (exit 128), and a doc assertion failed with `FileNotFoundError: docs/releases/v5.1.md`.
+
+*Root cause:* CI runs the suite inside the `Dockerfile.test` image at `/opt/codex-slack`, which copies only selected paths (src, tests, config, alembic, scripts, `.sre`, justfile, compose files) and has no `.git`. The recipe derived `PROJECT_ROOT` from `git rev-parse --show-toplevel`, and the test read files under `docs/`.
+
+*Fix applied:* `migrate` uses `{{ justfile_directory() }}` for `PROJECT_ROOT`. The doc assertions check `.sre` runbooks unconditionally and `docs/` files only when present. Verified by running `tests/deploy_contract` in a temp tree with exactly the image's copied paths.
+
+*Prevention:* Tests that execute repo tooling must not assume a git checkout or paths outside `Dockerfile.test`'s `COPY` list. Before pushing, run new tooling tests in a copy of the image's file set (or `just test`), not only in the worktree.
+
+---
+
 ## 2026-12-14 — `MASTER_AGENT_MEM_LIMIT` silently ignored by `just deploy` / `just dev-up`
 
 **Summary:** The v4.15-rc8 agent memory limit was configurable via `MASTER_AGENT_MEM_LIMIT`, and the docs told operators to set it in the master container's env. But `docker-compose.yml` never listed the variable in master's `environment:` block, and no `env_file:` is used. Setting it in the shell or `.env` before `just deploy` had no effect: master always saw it unset and fell back to `1g`. Setting it to `2g` didn't raise the cap, and setting it to empty didn't disable it.
