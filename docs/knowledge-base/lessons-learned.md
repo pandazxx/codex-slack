@@ -831,6 +831,18 @@ Output events are JSONL on stdout. The canonical final-output field is `turn.com
 
 ---
 
+## 2026-11-04 — Snapshot export OOM-killed on staging: psycopg buffers the whole result set
+
+*Summary:* `just migrate staging v5.1-rc2` died with exit 137 during `scripts/db.sh snapshot-and-migrate`, before any migration ran. Master was left stopped, and the database was unchanged (still at `000000000001`).
+
+*Root cause:* `export_snapshot` read each table with `conn.execute(text('SELECT * FROM t'))` and then `fetchmany(500)`. With psycopg 3 that's a client-side cursor, so `execute()` pulls the entire result set into the process; `fetchmany` only slices it. The one-off migrate container inherits the master service's `memory: 1g` limit, and the large `messages`/`chunks` tables (transcripts) exceeded it. The JSONL writing streamed; the DB read didn't. Tests never noticed because fixture tables are tiny.
+
+*Fix applied:* Export reads through `_stream_table()`, which uses `execution_options(stream_results=True, max_row_buffer=500)` and so a psycopg server-side cursor. A regression test asserts a `ServerCursor` on the Postgres CI leg.
+
+*Prevention:* For anything that reads whole tables on Postgres (exports, backfills, reports), use `stream_results=True` or `yield_per`. A batched `fetchmany` loop alone does not bound memory. Size checks for tooling should assume production-sized tables, not fixtures.
+
+---
+
 ## 2026-12-14 — `MASTER_AGENT_MEM_LIMIT` silently ignored by `just deploy` / `just dev-up`
 
 **Summary:** The v4.15-rc8 agent memory limit was configurable via `MASTER_AGENT_MEM_LIMIT`, and the docs told operators to set it in the master container's env. But `docker-compose.yml` never listed the variable in master's `environment:` block, and no `env_file:` is used. Setting it in the shell or `.env` before `just deploy` had no effect: master always saw it unset and fell back to `1g`. Setting it to `2g` didn't raise the cap, and setting it to empty didn't disable it.
