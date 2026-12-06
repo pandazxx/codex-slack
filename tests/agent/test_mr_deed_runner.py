@@ -382,6 +382,48 @@ def test_publish_failure_does_not_abort_turn(tmp_path):
 
 # ── Exit mapping (MD-U-55..62) ───────────────────────────────────────────────
 
+def _bare_sentinel_submit(call_id: str, content: str | None) -> dict:
+    """An assistant message whose text carries the reply but whose submit command
+    is a bare `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` (no reply in stdout)."""
+    message = _bash(call_id, "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT")
+    message["content"] = content
+    return message
+
+
+def test_empty_submission_falls_back_to_final_assistant_text(tmp_path):
+    """Local models often write the reply as assistant text and submit with a bare
+    sentinel echo; the turn must surface that text, not '(no output)'."""
+    reply, _, _ = _turn(tmp_path, _bare_sentinel_submit("c1", "Here are the files you asked for."))
+    assert reply == "Here are the files you asked for."
+
+
+def test_empty_submission_falls_back_to_block_list_content(tmp_path):
+    content = [{"type": "text", "text": "part one. "}, {"type": "text", "text": "part two."}]
+    reply, _, _ = _turn(tmp_path, _bare_sentinel_submit("c1", content))
+    assert reply == "part one. part two."
+
+
+def test_empty_submission_without_assistant_text_is_no_output(tmp_path):
+    reply, _, _ = _turn(tmp_path, _bare_sentinel_submit("c1", None))
+    assert reply == "(no output)"
+
+
+def test_empty_submission_ignores_earlier_assistant_text(tmp_path):
+    """Only the submitting message's text is trusted as the reply; text from an
+    earlier step is working commentary, not the answer."""
+    first = _bash("c1", "true")
+    first["content"] = "Let me look around first."
+    reply, _, _ = _turn(tmp_path, first, _bare_sentinel_submit("c2", None))
+    assert reply == "(no output)"
+
+
+def test_submission_text_wins_over_assistant_text(tmp_path):
+    message = _submit("c1", "from the command output")
+    message["content"] = "from the assistant text"
+    reply, _, _ = _turn(tmp_path, message)
+    assert reply == "from the command output"
+
+
 def test_step_limit_reply(tmp_path):
     cfg = _CONFIG.replace("cost_limit: 0", "cost_limit: 0\n  step_limit: 1")
     reply, _, _ = _turn(tmp_path, _bash("c1", "true"), _submit("c2", "x"), agent_config=cfg)

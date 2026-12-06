@@ -841,3 +841,15 @@ Output events are JSONL on stdout. The canonical final-output field is `turn.com
 *Fix applied:* Export reads through `_stream_table()`, which uses `execution_options(stream_results=True, max_row_buffer=500)` and so a psycopg server-side cursor. A regression test asserts a `ServerCursor` on the Postgres CI leg.
 
 *Prevention:* For anything that reads whole tables on Postgres (exports, backfills, reports), use `stream_results=True` or `yield_per`. A batched `fetchmany` loop alone does not bound memory. Size checks for tooling should assume production-sized tables, not fixtures.
+
+---
+
+## 2026-12-06 — mr-deed reply shows "(no output)" when a local model submits a bare sentinel
+
+*Summary:* On v5.1-rc4, a mr-deed staff backed by an Ollama model answered a question correctly in its trace, but the chat reply was `(no output)`. The answer was visible only inside the folded step trace.
+
+*Root cause:* mr-deed's submission protocol takes the reply from the submit command's stdout — everything after the `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` line. Weaker (typically local) models write the answer as assistant message text and then run a bare `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`, so `submission` is empty. `_exit_reply` in `src/agent/mr_deed_runner.py` mapped an empty submission straight to `(no output)`, discarding the answer the model had already produced.
+
+*Fix applied:* When exit status is `Submitted` and the submission is empty, `_exit_reply` falls back to the text content of the turn's final assistant message (the one that issued the submit command; string or content-block list). Earlier steps' text is not used — it is working commentary, not the answer. Regression tests cover the fallback, block-list content, the still-empty case, and that a real submission wins over assistant text.
+
+*Prevention:* Any protocol that relies on model compliance (sentinel formats, structured output) needs a defined salvage path for the near-miss the protocol invites — here, the reply landing in the message text instead of the command output. Exercise mr-deed configs against at least one small local model during UAT, not only frontier models; protocol-compliance failures don't show up with models that follow instructions well.

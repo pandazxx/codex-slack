@@ -237,7 +237,7 @@ def run_turn(
     finally:
         _unregister(reply_message_id)
 
-    return _exit_reply(result, agent), session_id if persisted else None, transcript()
+    return _exit_reply(result, agent, events), session_id if persisted else None, transcript()
 
 
 def _exception_reply(exc: Exception) -> str:
@@ -246,10 +246,26 @@ def _exception_reply(exc: Exception) -> str:
     return f"(mr-deed crashed: {type(exc).__name__})"
 
 
-def _exit_reply(result: dict, agent: Any) -> str:
+def _final_assistant_text(events: list[dict]) -> str:
+    """Text content of the turn's last assistant message, '' if none. Only the
+    submitting message's text is considered — earlier text is working commentary."""
+    for event in reversed(events):
+        if event.get("type") != "mr_deed.assistant":
+            continue
+        content = (event.get("message") or {}).get("content")
+        if isinstance(content, list):
+            content = "".join(block.get("text") or "" for block in content if isinstance(block, dict))
+        return content.strip() if isinstance(content, str) else ""
+    return ""
+
+
+def _exit_reply(result: dict, agent: Any, events: list[dict]) -> str:
     status = result.get("exit_status", "")
     if status == "Submitted":
-        return (result.get("submission") or "").strip() or "(no output)"
+        # Weaker (often local) models write the reply as assistant text and submit
+        # with a bare `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`; fall back to
+        # that text rather than losing the answer to "(no output)".
+        return (result.get("submission") or "").strip() or _final_assistant_text(events) or "(no output)"
     if status == "Cancelled":
         return "(cancelled by user)"
     if status == "TimeExceeded":
