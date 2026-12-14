@@ -75,6 +75,32 @@ def test_base_master_image_has_no_digest_pin() -> None:
     )
 
 
+def test_base_master_forwards_agent_mem_limit() -> None:
+    """SC-33: base master env must forward MASTER_AGENT_MEM_LIMIT from the host.
+
+    Compose only passes a variable into a container when the compose file
+    names it. Without this entry, `MASTER_AGENT_MEM_LIMIT` set in the shell
+    or .env for `just deploy` / `just dev-up` silently never reaches master,
+    and every agent container keeps the 1g default.
+
+    The interpolation must use the non-colon form `${VAR-default}` so an
+    explicitly empty value is preserved (empty = no limit, per
+    src/master/config.py); `${VAR:-default}` would rewrite empty to 1g.
+    """
+    doc = _load(BASE_FILE)
+    env = _services(doc).get("master", {}).get("environment") or {}
+    assert "MASTER_AGENT_MEM_LIMIT" in env, (
+        "docker-compose.yml master.environment does not forward "
+        "MASTER_AGENT_MEM_LIMIT — host-side overrides are silently dropped"
+    )
+    value = str(env["MASTER_AGENT_MEM_LIMIT"])
+    assert re.fullmatch(r"\$\{MASTER_AGENT_MEM_LIMIT-[^}]+\}", value), (
+        f"MASTER_AGENT_MEM_LIMIT is '{value}'; expected "
+        "'${MASTER_AGENT_MEM_LIMIT-<default>}' (non-colon form keeps an "
+        "explicit empty value, which disables the limit)"
+    )
+
+
 # ---------------------------------------------------------------------------
 # docker-compose.dev.yml (dev overlay) — SC-05 through SC-09, SC-16
 # ---------------------------------------------------------------------------
