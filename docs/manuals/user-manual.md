@@ -114,7 +114,7 @@ While a mr-deed turn is running, the message thread shows streaming events:
 - Folded observation blocks (command output)
 - A parse-warning indicator on format errors
 
-When the agent finishes, the reply contains the submitted text. Error conditions produce parenthesised error messages such as `(mr-deed timed out after 300s)` or `(mr-deed hit a limit: ...)`.
+When the agent finishes, the reply contains the submitted text. If the model submits without embedding the reply in the submit command's output (common with local models), mr-deed does not end the turn — it sends the model a corrective observation and the model resubmits with the reply; each nudge costs one step against the config's `step_limit`. Error conditions produce parenthesised error messages such as `(mr-deed timed out after 300s)` or `(mr-deed hit a limit: ...)`.
 
 **Session behaviour:**
 

@@ -10,7 +10,7 @@
 
 ## Interfaces This Plan Depends On
 
-The following are extracted from the design doc and the mr-deed `v0.1.0` public API. If the
+The following are extracted from the design doc and the mr-deed `v0.2.1` public API. If the
 engineer changes any of these signatures, update the corresponding test cases and this section.
 
 | Interface | Expected signature / shape | Design ref |
@@ -35,7 +35,7 @@ engineer changes any of these signatures, update the corresponding test cases an
 | Running-agent registry | Keyed by `reply_message_id`; removed in `finally`; cancel arriving before registration applied right after | §8 |
 | Per-turn env dict keys | `DISPATCH_TOKEN`, `TASK_DEPTH`, `TOPIC_ID`, `AGENT_NAME`, `PROMPT_MESSAGE_ID`, `WORKSPACE_ID`, `MASTER_URL` — all go to `LocalEnvironment(env=...)`, never to `os.environ` | §9 |
 | `import mr_deed_runner` | Does not modify `os.environ`, does not import `mr_deed.run` | §10 |
-| `requirements.txt` pin | `mr-deed @ git+https://github.com/pandazxx/mr-deed@v0.1.0` | §11 |
+| `requirements.txt` pin | `mr-deed @ git+https://github.com/pandazxx/mr-deed@v0.2.1` | §11 |
 | `TopicChat.vue` chunk classifier | `mr_deed.assistant` → `text`/`thinking`; `mr_deed.action` → `tool_use`; `mr_deed.observation` → `folded`; `mr_deed.format_error` → `parse_warning`; `mr_deed.exit` → `hidden` | §6 |
 | Staff form UI | `adapter = mr-deed` shows `agent_config` YAML textarea; option `mr-deed` present in adapter dropdown | §1 touch-points |
 
@@ -93,7 +93,7 @@ P1 specifically:
 - Cancel via `agent.cancel()` and running-agent registry.
 - Per-hop env transport (§9 table).
 - Concurrency isolation (two parallel turns, distinct `DISPATCH_TOKEN`).
-- Packaging: `mr-deed @ ...@v0.1.0` pin in `requirements.txt`; import hygiene.
+- Packaging: `mr-deed @ ...@v0.2.1` pin in `requirements.txt`; import hygiene.
 - Frontend: adapter option in staff forms, `agent_config` YAML textarea, `TopicChat.vue` classifier.
 - Backward compat: `claude-code` and `codex` adapters unchanged; staffs without `agent_config` unchanged.
 
@@ -118,7 +118,7 @@ P1 specifically:
 | [docs/design/mr-deed-adapter.md](../design/mr-deed-adapter.md) | §1, §1a, §2, §3, §5, §6, §7, §8, §9, §10, §11, §13 P1, §14 |
 | [docs/decisions/0018-mr-deed-agent-adapter.md](../decisions/0018-mr-deed-agent-adapter.md) | Confirmation (unit + UAT), Phasing |
 | [docs/knowledge-base/lessons-learned.md](../knowledge-base/lessons-learned.md) | 2026-08-16 (one test per env hop), 2026-07-13 (fixtures mirror real API shape) |
-| mr-deed `v0.1.0` source | `mr_deed.agents.default.DefaultAgent`, `mr_deed.environments.local.LocalEnvironment`, `mr_deed.models.test_models.DeterministicToolcallModel`, `make_toolcall_output` |
+| mr-deed `v0.2.1` source | `mr_deed.agents.default.DefaultAgent`, `mr_deed.environments.local.LocalEnvironment`, `mr_deed.models.test_models.DeterministicToolcallModel`, `make_toolcall_output` |
 
 ---
 
@@ -140,7 +140,7 @@ Tests that the dependency pin is correct and that importing the runner has no si
 
 | ID | Case | Preconditions | Steps | Expected | Design ref | UAT kind |
 |---|---|---|---|---|---|---|
-| MD-U-01 | `requirements.txt` contains the pinned mr-deed entry | Repo checkout | Grep `requirements.txt` for `mr-deed @ git+https://github.com/pandazxx/mr-deed@v0.1.0` | Exact string present, no other mr-deed line | §11 | — |
+| MD-U-01 | `requirements.txt` contains the pinned mr-deed entry | Repo checkout | Grep `requirements.txt` for `mr-deed @ git+https://github.com/pandazxx/mr-deed@v0.2.1` | Exact string present, no other mr-deed line | §11 | — |
 | MD-U-02 | Importing `mr_deed_runner` leaves `os.environ` unchanged | Snapshot `os.environ` before import | `import src.agent.mr_deed_runner` | `os.environ` dict is byte-for-byte identical after import | §10 | — |
 | MD-U-03 | Importing `mr_deed_runner` does not import `mr_deed.run` | Monitor `sys.modules` | `import src.agent.mr_deed_runner` | `mr_deed.run` not in `sys.modules` | §10 | — |
 | MD-U-04 | `import mr_deed` itself has no side effects on `os.environ` | Snapshot `os.environ` | `import mr_deed` | `os.environ` unchanged | §10 (R5) | — |
@@ -418,7 +418,7 @@ MD-UAT-11 can be asserted by calling the staging `/chunk` WebSocket endpoint wit
 | Exceptions in `agent.run()` never escape the worker thread | MD-U-60, MD-U-61, MD-U-53 |
 | `agent_config` migration is additive (no existing rows deleted, no existing columns altered) | MD-U-06, MD-U-07 |
 | `claude-code` and `codex` dispatch paths are unmodified | MD-U-78, MD-U-79, MD-UAT-17 |
-| `mr-deed @ git+...@v0.1.0` exact pin in `requirements.txt` | MD-U-01 |
+| `mr-deed @ git+...@v0.2.1` exact pin in `requirements.txt` | MD-U-01 |
 | Master process does not import `mr_deed` | MD-U-16 |
 
 ---
