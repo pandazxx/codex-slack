@@ -854,3 +854,15 @@ Output events are JSONL on stdout. The canonical final-output field is `turn.com
 **Operational note:** A new value only applies to agent containers created after master restarts. At startup, master skips agents that are already running (`respawn_skip reason=already_running`), and idle-stopped agents are restarted as the same container. Both keep the limit they were created with. Restart the agent (or recreate the workspace) to apply a new limit.
 
 **Prevention:** Any new master env setting meant to be operator-tunable must be added to (1) `src/master/config.py`, (2) master's `environment:` in `docker-compose.yml`, (3) `docs/references/config.md`, and (4) `.env.example`. A unit test on config parsing alone does not prove the setting is reachable in a deploy.
+
+---
+
+## 2026-12-15 — mr-deed reply showed "(no output)" when a local model submitted a bare sentinel
+
+*Summary:* On v5.1-rc4, a mr-deed staff backed by an Ollama model answered a question correctly in its trace, but the chat reply was `(no output)`. The answer was only visible inside the folded step trace.
+
+*Root cause:* mr-deed's submission protocol takes the reply from the submit command's stdout — everything after the `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` line. Weaker (typically local) models write the answer as assistant message text and then run a bare `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`, so the submission is empty and the runner surfaced `(no output)`. Compounding it, both shipped configs' `format_error_template` explicitly told the model to end with the bare sentinel "without any other command".
+
+*Fix applied:* Fixed upstream at the layer that owns the protocol (mr-deed issue #15 → PR #16): mr-deed ≥ 0.2.0 defaults `empty_submission: nudge`, returning a corrective observation instead of ending the run, so the model resubmits with the reply embedded. codex-slack bumped the pin to v0.2.1 (which also sets `LITELLM_MODE` at import, matching our existing workaround) and corrected the misleading bare-sentinel guidance in `config/mr-deed/default.yaml` and `ollama.yaml`. A downstream salvage patch in `_exit_reply` (PR #285) was deliberately rolled back in favour of the upstream fix. Regression tests cover the nudge-then-resubmit path and step-limit termination when a model never complies.
+
+*Prevention:* When a bug's root cause is an upstream dependency's protocol, fix it upstream and bump the pin — don't paper over it downstream. Keep every prompt template consistent with the protocol it belongs to: the format-error guidance taught exactly the mistake the protocol couldn't tolerate. Exercise mr-deed configs against at least one small local model during UAT; protocol-compliance failures don't show up with models that follow instructions well.
