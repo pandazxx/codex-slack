@@ -60,6 +60,7 @@ Cases that require a live Docker host, a real registry, or network calls are `ne
 | SC-29 | `justfile` contains a `shell` recipe definition | `test_justfile.py` | automated |
 | SC-30 | `justfile` contains a `test` recipe definition | `test_justfile.py` | automated |
 | SC-31 | `justfile` contains a `post-merge-cleanup` recipe definition | `test_justfile.py` | automated |
+| SC-33 | `docker-compose.yml` master `environment:` forwards `MASTER_AGENT_MEM_LIMIT` as `${MASTER_AGENT_MEM_LIMIT-<default>}` (non-colon form preserves empty = no limit) | `test_compose_contracts.py` | automated |
 
 ### Retirement contract (automated)
 
