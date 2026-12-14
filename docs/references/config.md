@@ -13,6 +13,7 @@ The master service (`src/master/`) reads these environment variables on startup.
 | `MASTER_PORT` | No | `8080` | HTTP port the master FastAPI app listens on |
 | `MASTER_AGENT_BASE_IMAGE` | No | `codex-slack-master:latest` | Container image used when spawning agent containers |
 | `MASTER_AGENT_NETWORK` | No | `codex-slack_internal` | Docker/Podman network that agent containers are attached to |
+| `MASTER_AGENT_MEM_LIMIT` | No | `1g` | Memory limit (Docker `mem_limit`, e.g. `512m`, `2g`) applied to each agent container master spawns. Empty string disables the limit. Forwarded from the host shell / `.env` by `docker-compose.yml`, so it can be set for `just deploy` and `just dev-up`. Only takes effect for agent containers created after master restarts (new workspace, agent restart, or respawn of a missing container); already-running or idle-stopped agents keep the limit they were created with. |
 | `MQTT_HOST` | No | `mosquitto` | Hostname of the MQTT broker |
 | `MQTT_PORT` | No | `1883` | Port of the MQTT broker |
 | `CONTAINER_RUNTIME` | No | `podman` | Container runtime to use: `podman` or `docker` |
