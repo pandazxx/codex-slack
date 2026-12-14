@@ -77,8 +77,9 @@ model:
     - Tool: bash
     - Arguments: {"command": "your_command_here"}
 
-    If you want to end the task, please issue the following command: `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`
-    without any other command.
+    If you want to end the task, submit your final reply inside the command output, e.g.
+    `printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n%s\n' "<your reply>"` — a bare
+    `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` has no reply and does not finish the task.
     {%- endif %}
   model_kwargs:
     drop_params: true

@@ -78,10 +78,10 @@ def _turn(tmp_path: Path, *outputs: dict, events: list | None = None, **override
 
 # ── Packaging and import hygiene (MD-U-01..04) ───────────────────────────────
 
-def test_requirements_pin_mr_deed_v0_1_0():
+def test_requirements_pin_mr_deed_v0_2_1():
     lines = [l.strip() for l in (REPO_ROOT / "requirements.txt").read_text().splitlines()]
     deed = [l for l in lines if l.startswith("mr-deed")]
-    assert deed == ["mr-deed @ git+https://github.com/pandazxx/mr-deed@v0.1.0"]
+    assert deed == ["mr-deed @ git+https://github.com/pandazxx/mr-deed@v0.2.1"]
 
 
 def test_litellm_tool_calls_work_with_installed_mcp():
@@ -381,6 +381,40 @@ def test_publish_failure_does_not_abort_turn(tmp_path):
 
 
 # ── Exit mapping (MD-U-55..62) ───────────────────────────────────────────────
+
+def test_bare_sentinel_submission_is_nudged_then_resubmitted(tmp_path):
+    """v5.1-rc4 bug (mr-deed#15): a local model answered in assistant text and
+    submitted a bare `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`; the turn ended
+    with an empty submission and the chat showed '(no output)'. mr-deed >= 0.2.0
+    nudges the model instead, and the resubmission carries the reply."""
+    events: list = []
+    reply, _, _ = _turn(
+        tmp_path,
+        _bash("c1", "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"),
+        _submit("c2", "the real answer"),
+        events=events,
+    )
+    assert reply == "the real answer"
+    nudges = [
+        e for e in events
+        if e["type"] == "mr_deed.observation" and "submission was empty" in str(e["message"].get("content", ""))
+    ]
+    assert nudges, "expected the empty submission to come back as a nudge observation"
+
+
+def test_bare_sentinel_nudge_counts_against_step_limit(tmp_path):
+    """A model that never embeds the reply must still terminate via step_limit,
+    not loop on nudges forever."""
+    cfg = _CONFIG.replace("cost_limit: 0", "cost_limit: 0\n  step_limit: 2")
+    reply, _, _ = _turn(
+        tmp_path,
+        _bash("c1", "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"),
+        _bash("c2", "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"),
+        _submit("c3", "never reached"),
+        agent_config=cfg,
+    )
+    assert reply.startswith("(mr-deed hit a limit: step_limit=2,")
+
 
 def test_step_limit_reply(tmp_path):
     cfg = _CONFIG.replace("cost_limit: 0", "cost_limit: 0\n  step_limit: 1")

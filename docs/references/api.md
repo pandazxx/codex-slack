@@ -391,7 +391,7 @@ Staffs are named agent invocation profiles that resolve hierarchically: topic â†
 
 #### mr-deed adapter
 
-The `mr-deed` adapter runs an in-process [mr-deed v0.1.0](https://github.com/pandazxx/mr-deed) agent on the agent-llm thread pool. The agent uses a `bash` tool running in the topic's git worktree. Unlike `claude-code` and `codex`, it executes inside the agent process rather than as a subprocess.
+The `mr-deed` adapter runs an in-process [mr-deed v0.2.1](https://github.com/pandazxx/mr-deed) agent on the agent-llm thread pool. The agent uses a `bash` tool running in the topic's git worktree. Unlike `claude-code` and `codex`, it executes inside the agent process rather than as a subprocess.
 
 **Config resolution â€” first match wins:**
 
