@@ -573,7 +573,7 @@ class MasterService:
             mounts.append(f"{self._agent_ssh_agent_volume}:/run/ssh-agent:ro")
         elif self._agent_ssh_auth_sock_path:
             # Legacy mode: file bind-mount at the canonical socket path.
-            mounts.append(f"{self._agent_ssh_auth_sock_path}:{AGENT_SSH_SOCK}")
+            mounts.append(f"{self._agent_ssh_auth_sock_path}:{AGENT_SSH_SOCK}:ro")
         if self._agent_ssh_known_hosts_path:
             mounts.append(f"{self._agent_ssh_known_hosts_path}:/run/secrets/ssh_known_hosts:ro")
         return mounts
@@ -589,6 +589,10 @@ class MasterService:
             env["SSH_AUTH_SOCK"] = AGENT_SSH_SOCK
             LOGGER.info("master.git_env ssh_auth_sock=%s", AGENT_SSH_SOCK)
         else:
+            # The base compose file sets SSH_AUTH_SOCK unconditionally; in off
+            # mode that path has no socket behind it, so drop it entirely
+            # rather than hand git a dangling agent path.
+            env.pop("SSH_AUTH_SOCK", None)
             LOGGER.info("master.git_env ssh_auth_sock=none (no SSH source configured)")
         if self._agent_ssh_known_hosts_path:
             env["GIT_SSH_COMMAND"] = f"ssh -o UserKnownHostsFile={self._agent_ssh_known_hosts_path}"

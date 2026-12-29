@@ -1,6 +1,6 @@
 # Design: Stable ssh-agent for master and sibling agents
 
-**Status:** draft
+**Status:** final (implemented in PR #289)
 **Author:** architect
 **Date:** 2026-12-29
 **Related ADRs:** ADR-0021 (this), ADR-0001 (Agent provisioning orchestration), ADR-0016 (Singleton tag-based deploys), ADR-0019 (Backend database provider — compose-profile precedent)
@@ -116,7 +116,8 @@ services:
   ssh-agent:
     profiles: ["ssh-agent"]
     image: ${MASTER_RUNTIME_IMAGE:-codex-slack-master:latest}
-    user: "1000:1000"   # appuser; matches master and spawned agents so the socket is readable
+    # No `user:` override needed: the image's default USER is appuser (UID 1000),
+    # the same identity master and spawned agents run as, so the socket is readable.
     command: ["/opt/codex-slack/scripts/ssh-agent-sidecar.sh"]
     environment:
       SSH_AUTH_SOCK: /run/ssh-agent/agent.sock
