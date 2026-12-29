@@ -31,7 +31,7 @@ if [ -d "$KEY_DIR" ]; then
         case "$(basename "$key")" in
             *.pub|known_hosts|config|authorized_keys) continue ;;
         esac
-        if ssh-add "$key" 2>&1; then
+        if ssh-add "$key"; then
             echo "ssh-agent-sidecar: loaded $(basename "$key")"
         else
             echo "ssh-agent-sidecar: FAILED to load $(basename "$key") (passphrase-protected? wrong mode?)" >&2

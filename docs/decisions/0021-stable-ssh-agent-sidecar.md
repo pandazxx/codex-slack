@@ -1,6 +1,6 @@
 ---
 title: "ADR-0021: Run ssh-agent as a compose sidecar so the master's SSH identity survives host restarts"
-status: proposed
+status: accepted # ratified by the merge of PR #289; rejecting that PR rejects this ADR
 date: 2026-12-29
 decision-makers: [architect, project-owner]
 consulted: [engineer, senior-sre, tester]

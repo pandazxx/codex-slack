@@ -150,19 +150,20 @@ dev-down branch="":
     source "${PROJECT_ROOT}/.sre/db-env.sh"
     sre_db_env_dev
 
-    # Include the SSH overlay when active so its volume is torn down with --volumes.
-    # shellcheck source=.sre/ssh-env.sh
-    source "${PROJECT_ROOT}/.sre/ssh-env.sh"
+    # Teardown must not depend on the calling shell's SSH env: the stack may
+    # have been brought up with MASTER_SSH_KEY_DIR set in a different shell.
+    # Layer the sidecar overlay unconditionally and activate every profile so
+    # ssh_agent_sock is always in the model for --volumes (mirrors `destroy`).
     export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-${BRANCH_SLUG}-ssh-agent}"
-    sre_ssh_env "$PROJECT_ROOT"
+    export COMPOSE_PROFILES="*"
 
     export DOCKER_HOST="$DEV_DOCKER_HOST"
 
     COMPOSE_CMD=(-p "${BRANCH_SLUG}"
         -f "${PROJECT_ROOT}/docker-compose.yml"
         -f "${PROJECT_ROOT}/docker-compose.dev.yml"
-        -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
-    [ -n "${SSH_OVERLAY_FILE:-}" ] && COMPOSE_CMD+=(-f "$SSH_OVERLAY_FILE")
+        -f "${PROJECT_ROOT}/docker-compose.postgres.yml"
+        -f "${PROJECT_ROOT}/docker-compose.ssh-agent.yml")
 
     echo "==> dev-down: branch=${BRANCH} slug=${BRANCH_SLUG}"
     docker compose "${COMPOSE_CMD[@]}" down --volumes --remove-orphans
@@ -562,11 +563,11 @@ undeploy env:
     source "${PROJECT_ROOT}/.sre/db-env.sh"
     sre_db_env_singleton
 
-    # Include the SSH overlay when active so compose knows the full stack shape.
-    # shellcheck source=.sre/ssh-env.sh
-    source "${PROJECT_ROOT}/.sre/ssh-env.sh"
+    # Teardown must not depend on the calling shell's SSH env (see dev-down):
+    # layer the sidecar overlay unconditionally and activate every profile so
+    # a running sidecar is stopped as part of the stack, not as an orphan.
     export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-codex-slack-ssh-agent}"
-    sre_ssh_env "$PROJECT_ROOT"
+    export COMPOSE_PROFILES="*"
 
     export DOCKER_HOST="$TARGET_HOST"
     # deploy.yml requires these vars but they are not meaningful for down;
@@ -577,8 +578,8 @@ undeploy env:
     COMPOSE_CMD=(-p codex-slack
         -f "${PROJECT_ROOT}/docker-compose.yml"
         -f "${PROJECT_ROOT}/docker-compose.deploy.yml"
-        -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
-    [ -n "${SSH_OVERLAY_FILE:-}" ] && COMPOSE_CMD+=(-f "$SSH_OVERLAY_FILE")
+        -f "${PROJECT_ROOT}/docker-compose.postgres.yml"
+        -f "${PROJECT_ROOT}/docker-compose.ssh-agent.yml")
 
     echo "==> undeploy: env=${ENV} host=${TARGET_HOST}"
     docker compose "${COMPOSE_CMD[@]}" down --remove-orphans
