@@ -866,3 +866,29 @@ Output events are JSONL on stdout. The canonical final-output field is `turn.com
 *Fix applied:* Fixed upstream at the layer that owns the protocol (mr-deed issue #15 → PR #16): mr-deed ≥ 0.2.0 defaults `empty_submission: nudge`, returning a corrective observation instead of ending the run, so the model resubmits with the reply embedded. codex-slack bumped the pin to v0.2.1 (which also sets `LITELLM_MODE` at import, matching our existing workaround) and corrected the misleading bare-sentinel guidance in `config/mr-deed/default.yaml` and `ollama.yaml`. A downstream salvage patch in `_exit_reply` (PR #285) was deliberately rolled back in favour of the upstream fix. Regression tests cover the nudge-then-resubmit path and step-limit termination when a model never complies.
 
 *Prevention:* When a bug's root cause is an upstream dependency's protocol, fix it upstream and bump the pin — don't paper over it downstream. Keep every prompt template consistent with the protocol it belongs to: the format-error guidance taught exactly the mistake the protocol couldn't tolerate. Exercise mr-deed configs against at least one small local model during UAT; protocol-compliance failures don't show up with models that follow instructions well.
+
+---
+
+## 2026-12-29 — Host ssh-agent keys lost on master restart; stale inode + session-scoped agent (#288, PR #289)
+
+*Summary:* After a host ssh-agent restart (logout, reboot, or manual `ssh-agent -s`), the master container's bind-mounted socket went stale: the host socket file at the same path had a new inode, but the container's mount still pointed at the dead one. Because the host ssh-agent is session-scoped, it also died on logout with no mechanism to reload keys on headless Docker hosts (`DEV_DOCKER_HOST`, `STAGING_DOCKER_HOST`). Agents failed `stage_preflight` with an SSH agent socket error and fell back to `GH_TOKEN` (or errored if no token was set). The documented workaround (`export MASTER_SSH_AUTH_SOCK_PATH="$SSH_AUTH_SOCK" && docker compose restart master`) is manual, racy, and impossible on headless remote hosts.
+
+*Root cause:* Two independent failure modes:
+1. **Bind-mounting a socket file pins the inode.** The container holds a file descriptor to the original inode. When the host agent restarts, the new socket is a new inode at the same path; the container's mount never sees it.
+2. **The host ssh-agent is session-scoped.** On headless remote hosts there is no login session to restart the agent and re-run `ssh-add` after a reboot.
+
+*Fix applied:* Introduced an `ssh-agent` sidecar service (PR #289). The sidecar runs `ssh-agent -a /run/ssh-agent/agent.sock` from a passphrase-less key directory (`MASTER_SSH_KEY_DIR`) bind-mounted read-only. The socket lives on a named Docker volume (`ssh_agent_sock`) mounted as a *directory* (`/run/ssh-agent/`) into master and all spawned agent containers. Directory mounts do not pin the socket inode; a sidecar restart recreates the socket inside the stable directory mount. The sidecar carries `restart: unless-stopped` and re-loads keys on every restart, so host reboots are fully automated. Enabled via `COMPOSE_PROFILES=ssh-agent` + `docker-compose.ssh-agent.yml`. The legacy `MASTER_SSH_AUTH_SOCK_PATH` path is deprecated and scheduled for removal one minor release after merge.
+
+*Prevention:* Never bind-mount a socket file into a long-lived container (`/run/ssh-agent.sock:/run/ssh-agent.sock`). Mount the containing directory instead (e.g. a named volume at `/run/ssh-agent/`), or own the socket in-stack with a sidecar. A socket file bind-mount pins the inode and silently goes stale on any peer restart. The directory mount is immune because the directory inode is stable even when the socket file inside is recreated.
+
+---
+
+## 2026-12-29 — deploy_contract tests pass locally but fail in CI: new repo-root files missing from the test image (#288 follow-up)
+
+*Summary:* The new `tests/deploy_contract/test_ssh_agent_contracts.py` passed in the repo checkout but failed in the CI "Build and test" jobs with `FileNotFoundError: /opt/codex-slack/docker-compose.ssh-agent.yml`.
+
+*Root cause:* CI runs pytest inside an image built from `Dockerfile.test`, which copies an explicit allowlist of repo-root files. New compose overlays referenced by contract tests were not added to that COPY list, so they did not exist inside the image.
+
+*Fix applied:* Added `docker-compose.ssh-agent.yml` and `docker-compose.ssh-agent-legacy.yml` to the COPY lists in `Dockerfile.test` and `Dockerfile`.
+
+*Prevention:* When adding a repo-root file that a `tests/deploy_contract/` test reads, also add it to the `Dockerfile.test` COPY allowlist (and `Dockerfile` if the prod/test stage needs it). Local pytest cannot catch this; only the containerized run does.
