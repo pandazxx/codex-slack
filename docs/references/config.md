@@ -24,7 +24,9 @@ The master service (`src/master/`) reads these environment variables on startup.
 | `OPENAI_API_KEY` | No | unset | OpenAI API key forwarded to agent containers |
 | `GH_TOKEN` | No | unset | GitHub token forwarded to agent containers for repo access |
 | `MASTER_CODEX_AUTH_JSON_PATH` | No | unset | Host path to the shared Codex `auth.json` mounted into agents |
-| `MASTER_SSH_AUTH_SOCK_PATH` | No | unset | Host path to the SSH agent socket mounted into agent containers |
+| `MASTER_SSH_AUTH_SOCK_PATH` | No | unset | **Deprecated.** Legacy host path to the SSH agent socket. Honoured only when the `ssh-agent` compose profile is off. Subject to stale-inode failures on host ssh-agent restart. Scheduled for removal one minor release after PR #289. Migrate to `MASTER_SSH_KEY_DIR` + the `ssh-agent` profile. |
+| `MASTER_SSH_KEY_DIR` | No | unset | Host directory containing passphrase-less private key file(s). Bind-mounted read-only into the `ssh-agent` sidecar at `/run/secrets/ssh-keys/`. Required when `COMPOSE_PROFILES` contains `ssh-agent`. Files named `*.pub`, `known_hosts`, `config`, or `authorized_keys` are skipped automatically. |
+| `MASTER_SSH_AGENT_VOLUME` | No | `codex-slack-ssh-agent` (singleton) / `${BRANCH_SLUG}-ssh-agent` (dev) | Named Docker volume that carries the ssh-agent socket directory (`/run/ssh-agent/`). Must be set explicitly when the `ssh-agent` profile is active so master can pass the volume name to sibling agent containers via the Docker SDK. |
 | `MASTER_SSH_KNOWN_HOSTS_PATH` | No | unset | Host path to `known_hosts` mounted into agent containers |
 | `MASTER_PUBLIC_URL` | No | unset | Externally reachable base URL of the web UI (e.g. `https://codex.example.com`). Used to build deep links in notifications. If unset, notifications omit the URL. |
 | `MASTER_NOTIFY_DISCORD_WEBHOOK_URL` | No | unset | Discord incoming-webhook URL for agent-reply notifications. Leave unset to disable Discord globally. |
@@ -87,7 +89,7 @@ The database provider and connection are configured through the following env va
 | `DB_POOL_SIZE` | No | `5` | SQLAlchemy `pool_size`. Ignored for SQLite (uses `StaticPool` for `:memory:` or `NullPool` for file-based). |
 | `DB_POOL_MAX_OVERFLOW` | No | `10` | SQLAlchemy `max_overflow`. Ignored for SQLite. |
 | `DB_ECHO_SQL` | No | `false` | Log every SQL statement to stdout. Accepts `1`, `true`, or `yes`. Off in production; dev-only debugging aid. |
-| `COMPOSE_PROFILES` | No | — | Docker Compose variable. Set to `db-bundled` to start the bundled `postgres:17-alpine` service alongside master. Leave unset when using a managed (external) database and set `DATABASE_URL` instead. |
+| `COMPOSE_PROFILES` | No | — | Docker Compose variable. Comma-separated list of active profiles. `db-bundled` starts the bundled `postgres:17-alpine` service. `ssh-agent` starts the ssh-agent sidecar (requires `MASTER_SSH_KEY_DIR` and `MASTER_SSH_AGENT_VOLUME`, layers `docker-compose.ssh-agent.yml`). Leave `db-bundled` unset when using a managed external database. |
 
 ¹ Exactly one of `DATABASE_URL` or `POSTGRES_PASSWORD` must be set (or both, when `DATABASE_URL` is an explicit Postgres URL and `POSTGRES_PASSWORD` is also needed by the compose service).
 
@@ -136,7 +138,7 @@ Each agent container (`src/agent/`) reads these environment variables.
 | `AGENT_READY_POLL_SECONDS` | No | `5` | Polling interval used only if `WORKSPACE_ID` is absent (fallback idle loop) |
 | `AGENT_GIT_USER_NAME` | No | empty | Git author name written into the cloned repo's local config |
 | `AGENT_GIT_USER_EMAIL` | No | empty | Git author email written into the cloned repo's local config |
-| `SSH_AUTH_SOCK` | No | empty | Path to the SSH agent socket inside the container |
+| `SSH_AUTH_SOCK` | No | empty | Path to the SSH agent socket inside the container. Canonical value when the `ssh-agent` compose profile is active: `/run/ssh-agent/agent.sock`. Set automatically by the compose overlay and by master when spawning sibling agents. |
 | `GH_TOKEN` / `GITHUB_TOKEN` | No | empty | GitHub token for repo access (satisfies preflight auth check) |
 | `GH_TOKEN_FILE` | No | empty | Absolute path to a file containing the GitHub token |
 | `CLAUDE_CODE_OAUTH_TOKEN` | No | unset | Passed through from master for Claude authentication |
