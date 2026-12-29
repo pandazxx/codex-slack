@@ -446,6 +446,7 @@ def test_build_spawn_kwargs_maps_settings_and_repo_url():
         gh_token="gh-tok",
         agent_ssh_auth_sock_path=None,
         agent_ssh_known_hosts_path=None,
+        master_ssh_agent_volume=None,
         dry_run=False,
         master_url="http://master:8080",
         agent_mem_limit="",

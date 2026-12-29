@@ -17,6 +17,11 @@ LOGGER = logging.getLogger(__name__)
 # Placeholder that passes agent preflight for public repos when no real token is set.
 _GH_TOKEN_FALLBACK = "public-repo-no-auth-needed"
 
+# Canonical in-container path for the ssh-agent socket. Used by sidecar mode
+# (directory volume mount) and legacy mode (file bind mount) so there is one
+# path convention across compose env, spawn_agent, and service._master_git_env.
+AGENT_SSH_SOCK = "/run/ssh-agent/agent.sock"
+
 
 def container_name(workspace_id: str) -> str:
     return f"codex-agent-{workspace_id}"
@@ -122,6 +127,7 @@ def spawn_agent(
     gh_token: str | None = None,
     ssh_auth_sock_path: str | None = None,
     ssh_known_hosts_path: str | None = None,
+    ssh_agent_volume: str | None = None,
     dry_run: bool = False,
     master_url: str = "http://master:8080",
     extra_env: dict | None = None,
@@ -159,11 +165,20 @@ def spawn_agent(
         claude_volume: {"bind": "/home/appuser/.claude", "mode": "rw"},
         codex_volume: {"bind": "/home/appuser/.codex", "mode": "rw"},
     }
-    if ssh_auth_sock_path:
-        env["SSH_AUTH_SOCK"] = "/run/ssh-agent.sock"
-        # Disable strict host checking so the container doesn't need a pre-seeded known_hosts
+    if ssh_agent_volume:
+        # Sidecar mode: mount the named volume that holds the socket directory.
+        # The Docker SDK treats a non-path key as a named volume, matching the
+        # same mechanism claude_volume/codex_volume use above.
+        env["SSH_AUTH_SOCK"] = AGENT_SSH_SOCK
         env.setdefault("GIT_SSH_COMMAND", "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null")
-        volumes[ssh_auth_sock_path] = {"bind": "/run/ssh-agent.sock", "mode": "ro"}
+        volumes[ssh_agent_volume] = {"bind": "/run/ssh-agent", "mode": "ro"}
+    elif ssh_auth_sock_path:
+        # Legacy mode: bind-mount the host socket file at the canonical path.
+        # Deprecated — subject to the stale-inode problem described in
+        # docs/design/stable-ssh-agent.md. Prefer sidecar mode.
+        env["SSH_AUTH_SOCK"] = AGENT_SSH_SOCK
+        env.setdefault("GIT_SSH_COMMAND", "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null")
+        volumes[ssh_auth_sock_path] = {"bind": AGENT_SSH_SOCK, "mode": "ro"}
     if ssh_known_hosts_path:
         # If an explicit known_hosts is provided, prefer it over the no-check fallback
         env["GIT_SSH_COMMAND"] = f"ssh -o UserKnownHostsFile=/run/secrets/known_hosts"
@@ -333,6 +348,7 @@ def build_spawn_kwargs(*, settings, db_path: str, workspace_id: str, repo_url: s
         gh_token=settings.gh_token,
         ssh_auth_sock_path=settings.agent_ssh_auth_sock_path,
         ssh_known_hosts_path=settings.agent_ssh_known_hosts_path,
+        ssh_agent_volume=settings.master_ssh_agent_volume,
         dry_run=settings.dry_run,
         master_url=settings.master_url,
         extra_env=load_agent_env(db_path, workspace_id),

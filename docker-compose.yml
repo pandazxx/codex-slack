@@ -17,6 +17,7 @@ services:
       MASTER_RUNTIME_IMAGE: ${MASTER_RUNTIME_IMAGE:-}
       MASTER_CODEX_AUTH_JSON_PATH: ${MASTER_CODEX_AUTH_JSON_PATH:-}
       MASTER_SSH_AUTH_SOCK_PATH: ${MASTER_SSH_AUTH_SOCK_PATH:-}
+      MASTER_SSH_AGENT_VOLUME: ${MASTER_SSH_AGENT_VOLUME:-}
       MASTER_SSH_KNOWN_HOSTS_PATH: ${MASTER_SSH_KNOWN_HOSTS_PATH:-}
       MASTER_GIT_USER_NAME: ${MASTER_GIT_USER_NAME:-}
       MASTER_GIT_USER_EMAIL: ${MASTER_GIT_USER_EMAIL:-}
@@ -34,12 +35,11 @@ services:
       # Non-colon form on purpose: an explicitly empty value disables the
       # agent memory limit; `:-` would rewrite empty to 1g.
       MASTER_AGENT_MEM_LIMIT: ${MASTER_AGENT_MEM_LIMIT-1g}
-      SSH_AUTH_SOCK: /run/ssh-agent.sock
+      SSH_AUTH_SOCK: /run/ssh-agent/agent.sock
     group_add:
       - "${DOCKER_GID:-999}"
     volumes:
       - master_data:/opt/codex-slack/data/master
-      - ${MASTER_SSH_AUTH_SOCK_PATH:-/dev/null}:/run/ssh-agent.sock
       - ${CONTAINER_SOCKET_PATH:-/var/run/docker.sock}:/run/container.sock
     depends_on:
       - mosquitto
