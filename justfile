@@ -59,8 +59,6 @@ dev-up branch="":
         echo "==> DOCKER_GID=${DOCKER_GID} (detected from ${HOST_ADDR})"
     fi
 
-    MASTER_SSH_AUTH_SOCK_PATH="${MASTER_SSH_AUTH_SOCK_PATH:-/run/user/1000/ssh-agent.sock}"
-
     PROJECT_ROOT="$(git rev-parse --show-toplevel)"
 
     if git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -80,47 +78,43 @@ dev-up branch="":
     source "${PROJECT_ROOT}/.sre/db-env.sh"
     sre_db_env_dev
 
+    # SSH overlay: sidecar when MASTER_SSH_KEY_DIR is set, legacy when only
+    # MASTER_SSH_AUTH_SOCK_PATH is set, nothing otherwise. The default for
+    # MASTER_SSH_AUTH_SOCK_PATH is intentionally NOT provided here — that
+    # default was the root cause of #288 (stale inode on host ssh-agent restart).
+    # shellcheck source=.sre/ssh-env.sh
+    source "${PROJECT_ROOT}/.sre/ssh-env.sh"
+    export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-${BRANCH_SLUG}-ssh-agent}"
+    sre_ssh_env "$PROJECT_ROOT"
+
     export DOCKER_HOST="$DEV_DOCKER_HOST"
     export BRANCH_SLUG
     export HOST_IP_DASHED
     export DOCKER_GID
-    export MASTER_SSH_AUTH_SOCK_PATH
     export APP_VERSION
     export MASTER_RUNTIME_IMAGE="${BRANCH_SLUG}-master:dev"
 
+    # Build the compose file list once so all docker compose calls are consistent.
+    COMPOSE_CMD=(-p "${BRANCH_SLUG}"
+        -f "${PROJECT_ROOT}/docker-compose.yml"
+        -f "${PROJECT_ROOT}/docker-compose.dev.yml"
+        -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
+    [ -n "${SSH_OVERLAY_FILE:-}" ] && COMPOSE_CMD+=(-f "$SSH_OVERLAY_FILE")
+
     echo "==> dev-up: branch=${BRANCH} slug=${BRANCH_SLUG} host=${DEV_DOCKER_HOST}"
     echo "==> Building image (target: dev)..."
-    docker compose \
-        -p "${BRANCH_SLUG}" \
-        -f "${PROJECT_ROOT}/docker-compose.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.dev.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
-        build master
+    docker compose "${COMPOSE_CMD[@]}" build master
 
     echo "==> Bringing up services..."
-    docker compose \
-        -p "${BRANCH_SLUG}" \
-        -f "${PROJECT_ROOT}/docker-compose.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.dev.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
-        up -d --remove-orphans
+    docker compose "${COMPOSE_CMD[@]}" up -d --remove-orphans
 
     echo "==> Waiting for master healthcheck..."
     RETRIES=18
-    until docker compose \
-        -p "${BRANCH_SLUG}" \
-        -f "${PROJECT_ROOT}/docker-compose.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.dev.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
-        exec master curl -sf http://localhost:8080/health > /dev/null 2>&1; do
+    until docker compose "${COMPOSE_CMD[@]}" exec master curl -sf http://localhost:8080/health > /dev/null 2>&1; do
         RETRIES=$((RETRIES - 1))
         if [ "$RETRIES" -eq 0 ]; then
             echo "ERROR: master failed healthcheck after 90s" >&2
-            docker compose -p "${BRANCH_SLUG}" \
-                -f "${PROJECT_ROOT}/docker-compose.yml" \
-                -f "${PROJECT_ROOT}/docker-compose.dev.yml" \
-                -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
-                logs --tail=50 master >&2
+            docker compose "${COMPOSE_CMD[@]}" logs --tail=50 master >&2
             exit 1
         fi
         sleep 5
@@ -156,15 +150,22 @@ dev-down branch="":
     source "${PROJECT_ROOT}/.sre/db-env.sh"
     sre_db_env_dev
 
+    # Include the SSH overlay when active so its volume is torn down with --volumes.
+    # shellcheck source=.sre/ssh-env.sh
+    source "${PROJECT_ROOT}/.sre/ssh-env.sh"
+    export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-${BRANCH_SLUG}-ssh-agent}"
+    sre_ssh_env "$PROJECT_ROOT"
+
     export DOCKER_HOST="$DEV_DOCKER_HOST"
 
+    COMPOSE_CMD=(-p "${BRANCH_SLUG}"
+        -f "${PROJECT_ROOT}/docker-compose.yml"
+        -f "${PROJECT_ROOT}/docker-compose.dev.yml"
+        -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
+    [ -n "${SSH_OVERLAY_FILE:-}" ] && COMPOSE_CMD+=(-f "$SSH_OVERLAY_FILE")
+
     echo "==> dev-down: branch=${BRANCH} slug=${BRANCH_SLUG}"
-    docker compose \
-        -p "${BRANCH_SLUG}" \
-        -f "${PROJECT_ROOT}/docker-compose.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.dev.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
-        down --volumes --remove-orphans
+    docker compose "${COMPOSE_CMD[@]}" down --volumes --remove-orphans
 
     echo "==> Dev env ${BRANCH_SLUG} torn down."
 
@@ -230,28 +231,31 @@ deploy env tag:
     sre_db_require_config
     sre_db_legacy_sqlite_guard "$TARGET_HOST"
 
+    # SSH overlay: .env carries MASTER_SSH_KEY_DIR and COMPOSE_PROFILES=ssh-agent
+    # for operators who want SSH deploys.
+    # shellcheck source=.sre/ssh-env.sh
+    source "${PROJECT_ROOT}/.sre/ssh-env.sh"
+    export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-codex-slack-ssh-agent}"
+    sre_ssh_env "$PROJECT_ROOT"
+
     export DOCKER_HOST="$TARGET_HOST"
     export MASTER_RUNTIME_IMAGE
     export IMAGE_DIGEST
     export MASTER_PORT
     export DOCKER_GID
 
+    COMPOSE_CMD=(-p codex-slack
+        -f "${PROJECT_ROOT}/docker-compose.yml"
+        -f "${PROJECT_ROOT}/docker-compose.deploy.yml"
+        -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
+    [ -n "${SSH_OVERLAY_FILE:-}" ] && COMPOSE_CMD+=(-f "$SSH_OVERLAY_FILE")
+
     echo "==> deploy: env=${ENV} tag=${TAG} host=${TARGET_HOST}"
     echo "==> Pulling image by digest..."
-    docker compose \
-        -p codex-slack \
-        -f "${PROJECT_ROOT}/docker-compose.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.deploy.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
-        pull
+    docker compose "${COMPOSE_CMD[@]}" pull
 
     echo "==> Bringing up singleton stack..."
-    docker compose \
-        -p codex-slack \
-        -f "${PROJECT_ROOT}/docker-compose.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.deploy.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
-        up -d --remove-orphans
+    docker compose "${COMPOSE_CMD[@]}" up -d --remove-orphans
 
     echo "==> Waiting for master healthcheck on http://${HOST_IP}:${MASTER_PORT}/health..."
     RETRIES=18
@@ -259,11 +263,7 @@ deploy env tag:
         RETRIES=$((RETRIES - 1))
         if [ "$RETRIES" -eq 0 ]; then
             echo "ERROR: master failed healthcheck after 90s" >&2
-            MASTER_LOGS="$(docker compose -p codex-slack \
-                -f "${PROJECT_ROOT}/docker-compose.yml" \
-                -f "${PROJECT_ROOT}/docker-compose.deploy.yml" \
-                -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
-                logs --tail=50 master 2>&1 || true)"
+            MASTER_LOGS="$(docker compose "${COMPOSE_CMD[@]}" logs --tail=50 master 2>&1 || true)"
             printf '%s\n' "$MASTER_LOGS" >&2
             # Schema mismatch is a database state problem, not a transient one.
             if printf '%s\n' "$MASTER_LOGS" | grep -q 'schema is behind'; then
@@ -562,19 +562,26 @@ undeploy env:
     source "${PROJECT_ROOT}/.sre/db-env.sh"
     sre_db_env_singleton
 
+    # Include the SSH overlay when active so compose knows the full stack shape.
+    # shellcheck source=.sre/ssh-env.sh
+    source "${PROJECT_ROOT}/.sre/ssh-env.sh"
+    export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-codex-slack-ssh-agent}"
+    sre_ssh_env "$PROJECT_ROOT"
+
     export DOCKER_HOST="$TARGET_HOST"
     # deploy.yml requires these vars but they are not meaningful for down;
     # provide placeholders so compose can parse the file without error.
     export MASTER_RUNTIME_IMAGE="${MASTER_RUNTIME_IMAGE:-placeholder}"
     export IMAGE_DIGEST="${IMAGE_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
 
+    COMPOSE_CMD=(-p codex-slack
+        -f "${PROJECT_ROOT}/docker-compose.yml"
+        -f "${PROJECT_ROOT}/docker-compose.deploy.yml"
+        -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
+    [ -n "${SSH_OVERLAY_FILE:-}" ] && COMPOSE_CMD+=(-f "$SSH_OVERLAY_FILE")
+
     echo "==> undeploy: env=${ENV} host=${TARGET_HOST}"
-    docker compose \
-        -p codex-slack \
-        -f "${PROJECT_ROOT}/docker-compose.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.deploy.yml" \
-        -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
-        down --remove-orphans
+    docker compose "${COMPOSE_CMD[@]}" down --remove-orphans
 
     echo "==> ${ENV} stack torn down (volumes preserved: master_data, postgres_data)."
 
@@ -616,8 +623,10 @@ destroy env:
     export DOCKER_HOST="$TARGET_HOST"
     export MASTER_RUNTIME_IMAGE="${MASTER_RUNTIME_IMAGE:-placeholder}"
     export IMAGE_DIGEST="${IMAGE_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
-    # Activate every profile so postgres_data is removed even if the profile
-    # was switched off after the volume was created.
+    export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-codex-slack-ssh-agent}"
+    # Activate every profile so all profile-gated volumes (postgres_data,
+    # ssh_agent_sock) are removed even if the profiles were switched off after
+    # the volumes were created.
     export COMPOSE_PROFILES="*"
 
     echo "==> destroy: env=${ENV} host=${TARGET_HOST}"
@@ -626,6 +635,7 @@ destroy env:
         -f "${PROJECT_ROOT}/docker-compose.yml" \
         -f "${PROJECT_ROOT}/docker-compose.deploy.yml" \
         -f "${PROJECT_ROOT}/docker-compose.postgres.yml" \
+        -f "${PROJECT_ROOT}/docker-compose.ssh-agent.yml" \
         down --volumes --remove-orphans
 
     echo "==> ${ENV} stack and volumes destroyed."
@@ -668,6 +678,9 @@ logs env service key="":
     # shellcheck source=.sre/db-env.sh
     source "${PROJECT_ROOT}/.sre/db-env.sh"
 
+    # shellcheck source=.sre/ssh-env.sh
+    source "${PROJECT_ROOT}/.sre/ssh-env.sh"
+
     case "$ENV" in
         dev)
             : "${DEV_DOCKER_HOST:?DEV_DOCKER_HOST must be set}"
@@ -678,6 +691,7 @@ logs env service key="":
             PROJECT_NAME="$KEY"
             COMPOSE_FILES=(-f "${PROJECT_ROOT}/docker-compose.yml" -f "${PROJECT_ROOT}/docker-compose.dev.yml" -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
             sre_db_env_dev
+            export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-${KEY}-ssh-agent}"
             ;;
         staging)
             : "${STAGING_DOCKER_HOST:?STAGING_DOCKER_HOST must be set}"
@@ -686,6 +700,7 @@ logs env service key="":
             sre_db_env_singleton
             export MASTER_RUNTIME_IMAGE="${MASTER_RUNTIME_IMAGE:-placeholder}"
             export IMAGE_DIGEST="${IMAGE_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
+            export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-codex-slack-ssh-agent}"
             COMPOSE_FILES=(-f "${PROJECT_ROOT}/docker-compose.yml" -f "${PROJECT_ROOT}/docker-compose.deploy.yml" -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
             ;;
         prod)
@@ -695,6 +710,7 @@ logs env service key="":
             sre_db_env_singleton
             export MASTER_RUNTIME_IMAGE="${MASTER_RUNTIME_IMAGE:-placeholder}"
             export IMAGE_DIGEST="${IMAGE_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
+            export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-codex-slack-ssh-agent}"
             COMPOSE_FILES=(-f "${PROJECT_ROOT}/docker-compose.yml" -f "${PROJECT_ROOT}/docker-compose.deploy.yml" -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
             ;;
         *)
@@ -702,6 +718,9 @@ logs env service key="":
             exit 1
             ;;
     esac
+
+    sre_ssh_env "$PROJECT_ROOT"
+    [ -n "${SSH_OVERLAY_FILE:-}" ] && COMPOSE_FILES+=(-f "$SSH_OVERLAY_FILE")
 
     export DOCKER_HOST="$TARGET_HOST"
     docker compose -p "${PROJECT_NAME}" "${COMPOSE_FILES[@]}" logs -f "$SERVICE"
@@ -721,6 +740,9 @@ shell env service key="":
     # shellcheck source=.sre/db-env.sh
     source "${PROJECT_ROOT}/.sre/db-env.sh"
 
+    # shellcheck source=.sre/ssh-env.sh
+    source "${PROJECT_ROOT}/.sre/ssh-env.sh"
+
     case "$ENV" in
         dev)
             : "${DEV_DOCKER_HOST:?DEV_DOCKER_HOST must be set}"
@@ -731,6 +753,7 @@ shell env service key="":
             PROJECT_NAME="$KEY"
             COMPOSE_FILES=(-f "${PROJECT_ROOT}/docker-compose.yml" -f "${PROJECT_ROOT}/docker-compose.dev.yml" -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
             sre_db_env_dev
+            export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-${KEY}-ssh-agent}"
             ;;
         staging)
             : "${STAGING_DOCKER_HOST:?STAGING_DOCKER_HOST must be set}"
@@ -739,6 +762,7 @@ shell env service key="":
             sre_db_env_singleton
             export MASTER_RUNTIME_IMAGE="${MASTER_RUNTIME_IMAGE:-placeholder}"
             export IMAGE_DIGEST="${IMAGE_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
+            export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-codex-slack-ssh-agent}"
             COMPOSE_FILES=(-f "${PROJECT_ROOT}/docker-compose.yml" -f "${PROJECT_ROOT}/docker-compose.deploy.yml" -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
             ;;
         prod)
@@ -748,6 +772,7 @@ shell env service key="":
             sre_db_env_singleton
             export MASTER_RUNTIME_IMAGE="${MASTER_RUNTIME_IMAGE:-placeholder}"
             export IMAGE_DIGEST="${IMAGE_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
+            export MASTER_SSH_AGENT_VOLUME="${MASTER_SSH_AGENT_VOLUME:-codex-slack-ssh-agent}"
             COMPOSE_FILES=(-f "${PROJECT_ROOT}/docker-compose.yml" -f "${PROJECT_ROOT}/docker-compose.deploy.yml" -f "${PROJECT_ROOT}/docker-compose.postgres.yml")
             ;;
         *)
@@ -755,6 +780,9 @@ shell env service key="":
             exit 1
             ;;
     esac
+
+    sre_ssh_env "$PROJECT_ROOT"
+    [ -n "${SSH_OVERLAY_FILE:-}" ] && COMPOSE_FILES+=(-f "$SSH_OVERLAY_FILE")
 
     export DOCKER_HOST="$TARGET_HOST"
     # Not every image ships bash (mosquitto is sh-only) — fall back to sh.

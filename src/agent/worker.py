@@ -88,8 +88,18 @@ def stage_preflight(settings: WorkerSettings) -> None:
 
     auth_ok = False
     ssh_sock = os.getenv("SSH_AUTH_SOCK", "").strip()
-    if ssh_sock and Path(ssh_sock).exists():
-        auth_ok = True
+    if ssh_sock:
+        # In sidecar mode the ssh-agent container may still be binding its
+        # socket in the brief window between `docker run` and the sidecar's
+        # first `ssh-agent -a` call. Retry up to 5 × 1s before falling
+        # through to the GH-token check; the socket-absent path is harmless
+        # (GH_TOKEN fallback covers it).
+        sock_path = Path(ssh_sock)
+        for _ in range(5):
+            if sock_path.exists():
+                auth_ok = True
+                break
+            time.sleep(1)
 
     gh_token = os.getenv("GH_TOKEN", "").strip() or os.getenv("GITHUB_TOKEN", "").strip()
     gh_token_file = os.getenv("GH_TOKEN_FILE", "").strip()
