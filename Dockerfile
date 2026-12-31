@@ -20,6 +20,12 @@ ARG JUST_VERSION=1.40.0
 RUN curl --proto '=https' --tlsv1.2 -fsSL https://just.systems/install.sh \
     | bash -s -- --tag "${JUST_VERSION}" --to /usr/local/bin
 
+# Mount point of the shared ssh-agent socket volume. Must exist in the image
+# owned by appuser: a fresh named volume inherits the mountpoint's ownership,
+# and without this the volume is created root-owned, so the appuser sidecar
+# cannot bind its socket (same pattern as /home/appuser/.mr-deed/sessions).
+RUN install -d -o appuser -g appuser /run/ssh-agent
+
 USER appuser
 WORKDIR /opt/codex-slack
 

@@ -14,7 +14,18 @@ set -euo pipefail
 SOCK="${SSH_AUTH_SOCK:-/run/ssh-agent/agent.sock}"
 KEY_DIR="${SSH_AGENT_KEY_DIR:-/run/secrets/ssh-keys}"
 
-mkdir -p "$(dirname "$SOCK")"
+SOCK_DIR="$(dirname "$SOCK")"
+mkdir -p "$SOCK_DIR"
+# A named volume created by an image that lacked /run/ssh-agent is root-owned
+# and this container runs as appuser — ssh-agent would fail to bind with a
+# cryptic error. Fail fast with the remediation instead.
+if [ ! -w "$SOCK_DIR" ]; then
+    echo "ssh-agent-sidecar: FATAL: $SOCK_DIR is not writable by uid $(id -u)." >&2
+    echo "The socket volume was likely created by an image that predates the" >&2
+    echo "/run/ssh-agent mount point. It holds no durable data — remove it and" >&2
+    echo "redeploy: docker volume rm <ssh-agent volume name>" >&2
+    exit 1
+fi
 rm -f "$SOCK"
 
 # -s prints shell commands; -a binds to an explicit path instead of a tmpdir.

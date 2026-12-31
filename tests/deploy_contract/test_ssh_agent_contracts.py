@@ -267,3 +267,19 @@ def test_sidecar_script_skips_public_key_files() -> None:
         "Sidecar script must explicitly skip *.pub files so operators can "
         "drop a whole ~/.ssh/ directory into MASTER_SSH_KEY_DIR"
     )
+
+
+def test_dockerfile_creates_appuser_owned_ssh_agent_mountpoint() -> None:
+    """TC-37: Dockerfile must create /run/ssh-agent owned by appuser.
+
+    A fresh named volume inherits the mountpoint's ownership from the image.
+    Without this directive the volume is created root-owned and the appuser
+    sidecar cannot bind its socket, so the sidecar crash-loops and master
+    skips it as a failed optional dependency.
+    """
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "install -d -o appuser -g appuser /run/ssh-agent" in dockerfile, (
+        "Dockerfile no longer pre-creates /run/ssh-agent as appuser — "
+        "a fresh ssh_agent_sock volume would be root-owned and the sidecar "
+        "could not create its socket"
+    )

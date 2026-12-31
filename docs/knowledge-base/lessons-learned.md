@@ -892,3 +892,15 @@ Output events are JSONL on stdout. The canonical final-output field is `turn.com
 *Fix applied:* Added `docker-compose.ssh-agent.yml` and `docker-compose.ssh-agent-legacy.yml` to the COPY lists in `Dockerfile.test` and `Dockerfile`.
 
 *Prevention:* When adding a repo-root file that a `tests/deploy_contract/` test reads, also add it to the `Dockerfile.test` COPY allowlist (and `Dockerfile` if the prod/test stage needs it). Local pytest cannot catch this; only the containerized run does.
+
+---
+
+## 2026-12-31 — ssh-agent sidecar crash-looped on first real deploy: root-owned named volume (#288 follow-up)
+
+*Summary:* First real deploy with the `ssh-agent` profile failed: `Container codex-slack-ssh-agent-1 ... optional dependency "ssh-agent" failed to start`, master started without SSH. All unit and contract tests were green; only a real `docker compose up` exposed it.
+
+*Root cause:* `/run/ssh-agent` did not exist in the image. When Docker mounts a fresh named volume at a path absent from the image, it creates the mountpoint root-owned. The sidecar runs as `appuser` (uid 1000) and `ssh-agent -a` could not bind its socket in a root-owned directory, so the entrypoint exited and the container crash-looped until compose gave up on the dependency.
+
+*Fix applied:* `RUN install -d -o appuser -g appuser /run/ssh-agent` in the Dockerfile prod stage — a fresh volume now inherits appuser ownership from the image mountpoint (same pattern as `/home/appuser/.mr-deed/sessions`). The sidecar script also fails fast with a remediation message (`docker volume rm <name>`) when the socket dir is not writable, which covers volumes created by pre-fix images. Contract test TC-37 pins the Dockerfile directive.
+
+*Prevention:* Every named volume mounted by a non-root service must have its mountpoint pre-created in the image with the right ownership. Unit tests cannot catch this class of bug — it only appears when a real daemon materializes the volume — so any new named volume needs a real `up` on a clean host (no pre-existing volumes) before the change ships.
