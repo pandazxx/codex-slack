@@ -40,8 +40,12 @@ if [ -d "$KEY_DIR" ]; then
     for key in "$KEY_DIR"/*; do
         [ -f "$key" ] || continue
         case "$(basename "$key")" in
-            *.pub|known_hosts|config|authorized_keys) continue ;;
+            *.pub|known_hosts*|config|authorized_keys*) continue ;;
         esac
+        # Only feed real private keys to ssh-add: an ~/.ssh-shaped directory
+        # also carries backups and misc files (known_hosts.old, .bak, …) that
+        # would otherwise produce scary UNPROTECTED PRIVATE KEY warnings.
+        head -n 1 "$key" 2>/dev/null | grep -q "PRIVATE KEY" || continue
         if ssh-add "$key"; then
             echo "ssh-agent-sidecar: loaded $(basename "$key")"
         else
