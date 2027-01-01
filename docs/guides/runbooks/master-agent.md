@@ -121,6 +121,20 @@ docker compose restart master
 ```
 does not work on headless hosts and is not a permanent fix. Migrate to the `ssh-agent` compose profile to eliminate this failure mode entirely.
 
+**Migrating existing deployments — two layers of stale state:**
+
+1. *Agent containers* freeze their environment at creation, and master skips
+   respawning agents that already exist (`respawn_skip reason=already_running`).
+   After switching SSH modes, force-recreate them:
+   `docker rm -f codex-agent-<workspace-id>` — master respawns on next use.
+2. *Resumed tool sessions* inside an agent keep the environment captured when
+   the session was first created (the CLI's shell state lives on the persistent
+   per-workspace volume, so it survives container recreation). Symptom: PID 1
+   and `docker exec` show the correct `SSH_AUTH_SOCK` while the session's shell
+   tool still sees the old one. Start a fresh session for the workspace; old
+   sessions can work around it by passing `SSH_AUTH_SOCK=/run/ssh-agent/agent.sock`
+   explicitly per command until rotated.
+
 ### Claude session expired
 
 The agent auto-retries without `--resume` when it receives `No conversation found with session ID`. No manual action needed; the new session ID is stored automatically.

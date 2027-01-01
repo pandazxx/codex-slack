@@ -904,3 +904,15 @@ Output events are JSONL on stdout. The canonical final-output field is `turn.com
 *Fix applied:* `RUN install -d -o appuser -g appuser /run/ssh-agent` in the Dockerfile prod stage — a fresh volume now inherits appuser ownership from the image mountpoint (same pattern as `/home/appuser/.mr-deed/sessions`). The sidecar script also fails fast with a remediation message (`docker volume rm <name>`) when the socket dir is not writable, which covers volumes created by pre-fix images. Contract test TC-37 pins the Dockerfile directive.
 
 *Prevention:* Every named volume mounted by a non-root service must have its mountpoint pre-created in the image with the right ownership. Unit tests cannot catch this class of bug — it only appears when a real daemon materializes the volume — so any new named volume needs a real `up` on a clean host (no pre-existing volumes) before the change ships.
+
+---
+
+## 2027-01-01 — Stale SSH_AUTH_SOCK survived container recreation: env frozen in resumed agent sessions (#288 follow-up)
+
+*Summary:* After upgrading staging to the ssh-agent sidecar, an existing workspace's agent still used `SSH_AUTH_SOCK=/run/ssh-agent.sock` even after its container was removed and recreated with the correct env. New workspaces were fine. Inside the container, PID 1 and `docker exec` shells showed the correct value; only the resumed session's shell tool saw the old one.
+
+*Root cause:* Two layers of frozen environment. (1) Container env is fixed at creation and master skips respawn for existing agents — recreating the container fixes that layer. (2) The agent CLI's resumed session restores shell state captured when the session first started; that state lives in the persistent per-workspace volume (`codex-claude-<ws>`), so it survives container recreation and keeps serving the pre-upgrade `SSH_AUTH_SOCK` to the session's shell tool.
+
+*Fix applied:* No code change — both behaviors are by design (session continuity). Documented in the runbook's migration notes: recreate agent containers after an env-contract change, and start fresh sessions for workspaces whose resumed sessions predate it; stale sessions can pass `SSH_AUTH_SOCK=/run/ssh-agent/agent.sock` explicitly per command until rotated.
+
+*Prevention:* When a change alters env vars that agents consume (paths, sockets, endpoints), the rollout checklist must cover all three layers: master env (compose), agent container env (recreate containers), and resumed session state (new sessions). Checking only `docker exec` env gives a false all-clear — the session's tool shell can disagree with the container.
