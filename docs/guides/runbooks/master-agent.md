@@ -134,6 +134,12 @@ does not work on headless hosts and is not a permanent fix. Migrate to the `ssh-
    tool still sees the old one. Start a fresh session for the workspace; old
    sessions can work around it by passing `SSH_AUTH_SOCK=/run/ssh-agent/agent.sock`
    explicitly per command until rotated.
+3. *Workspace repos* may carry their own override from the legacy era: an
+   `"env": {"SSH_AUTH_SOCK": ...}` block in the repo's `.claude/settings.json`
+   (or a `.envrc`) re-pins every session in every topic of that workspace,
+   even in a fresh container. Sweep and remove:
+   `grep -rn "ssh-agent.sock" <repo>/.claude/ <repo>/.envrc` — the container
+   env now provides the correct socket path natively.
 
 ### Claude session expired
 

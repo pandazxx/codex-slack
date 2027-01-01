@@ -39,7 +39,7 @@ COPY --chown=appuser:appuser alembic.ini ./alembic.ini
 COPY --chown=appuser:appuser scripts ./scripts
 
 # Deploy-contract fixtures: tests/deploy_contract asserts on these files.
-COPY --chown=appuser:appuser justfile .env.example \
+COPY --chown=appuser:appuser justfile .env.example Dockerfile \
     docker-compose.yml docker-compose.dev.yml docker-compose.deploy.yml \
     docker-compose.ssh-agent.yml docker-compose.ssh-agent-legacy.yml ./
 COPY --chown=appuser:appuser .sre ./.sre
