@@ -1,0 +1,60 @@
+# ssh-agent sidecar overlay (design: docs/design/stable-ssh-agent.md).
+# Layered by the justfile when MASTER_SSH_KEY_DIR is set and the ssh-agent
+# Compose profile is active. Mirrors the docker-compose.postgres.yml precedent:
+# profile + overlay + volume declaration all in one file.
+#
+# MASTER_SSH_KEY_DIR and MASTER_SSH_AGENT_VOLUME use `:-` (not `:?`) because
+# Compose interpolates inactive-profile services at parse time — a required-var
+# check would fail when this file is parsed but the profile is off. The same
+# reasoning applies to docker-compose.postgres.yml (see its comment). The
+# justfile guard enforces that MASTER_SSH_KEY_DIR is set before layering this
+# file; MASTER_SSH_AGENT_VOLUME defaults to codex-slack-ssh-agent if unset.
+#
+# Requires Docker Compose >= 2.20 (depends_on required: false).
+services:
+  ssh-agent:
+    profiles: ["ssh-agent"]
+    image: ${MASTER_RUNTIME_IMAGE:-codex-slack-master:latest}
+    # Script starts ssh-agent, loads every private key from SSH_AGENT_KEY_DIR,
+    # then waits on the agent PID so compose restart re-runs the whole thing.
+    command: ["/opt/codex-slack/scripts/ssh-agent-sidecar.sh"]
+    environment:
+      SSH_AUTH_SOCK: /run/ssh-agent/agent.sock
+      SSH_AGENT_KEY_DIR: /run/secrets/ssh-keys
+    volumes:
+      # /dev/null fallback ensures compose parses this file when MASTER_SSH_KEY_DIR
+      # is empty (should not happen — the justfile only layers this overlay when
+      # the variable is set — but guards against accidental manual layering).
+      - ${MASTER_SSH_KEY_DIR:-/dev/null}:/run/secrets/ssh-keys:ro
+      - ssh_agent_sock:/run/ssh-agent
+    healthcheck:
+      # ssh-add -l returns 0 (keys loaded), 1 (agent up but empty), 2 (unreachable).
+      # Exit 2 is the only unhealthy state; 0 and 1 both mean the agent is running.
+      test: ["CMD-SHELL", "SSH_AUTH_SOCK=/run/ssh-agent/agent.sock ssh-add -l; [ $$? -ne 2 ]"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+          cpus: "0.1"
+    restart: unless-stopped
+
+  master:
+    environment:
+      SSH_AUTH_SOCK: /run/ssh-agent/agent.sock
+      MASTER_SSH_AGENT_VOLUME: ${MASTER_SSH_AGENT_VOLUME:-}
+    volumes:
+      - ssh_agent_sock:/run/ssh-agent:ro
+    depends_on:
+      ssh-agent:
+        condition: service_healthy
+        required: false
+
+volumes:
+  ssh_agent_sock:
+    # Deterministic name so master can pass it to sibling agent containers by
+    # name via the Docker SDK (compose project-prefixing would make it unknowable).
+    name: ${MASTER_SSH_AGENT_VOLUME:-codex-slack-ssh-agent}

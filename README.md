@@ -106,7 +106,7 @@ The default fallback `999` is a Linux convention that is **not** correct on most
 
 **How to find:** GitHub → Settings → Developer settings → [Personal access tokens](https://github.com/settings/tokens). A fine-grained token with `contents: read/write` on the target repos is enough; classic tokens with `repo` scope also work.
 
-**Where to set:** `.env`. If you prefer SSH-based clone, leave `GH_TOKEN` unset and set `MASTER_SSH_AUTH_SOCK_PATH` to your host's SSH agent socket instead.
+**Where to set:** `.env`. If you prefer SSH-based clone, leave `GH_TOKEN` unset and use the `ssh-agent` compose profile: drop a passphrase-less key into a host directory, set `MASTER_SSH_KEY_DIR=<dir>` and `MASTER_SSH_AGENT_VOLUME=codex-slack-ssh-agent`, add `ssh-agent` to `COMPOSE_PROFILES`, and layer `docker-compose.ssh-agent.yml`. See [`docs/guides/container-runtime.md`](docs/guides/container-runtime.md) for details. (`MASTER_SSH_AUTH_SOCK_PATH` is the legacy host-socket path; it still works but is deprecated.)
 
 ### `MASTER_GIT_USER_NAME` / `MASTER_GIT_USER_EMAIL`
 
@@ -157,7 +157,8 @@ For the full list with types and defaults, see [`docs/references/config.md`](doc
 ├── docker-compose.dev.yml        # Dev overlay: build target dev, Traefik labels, sre-traefik-public
 ├── docker-compose.deploy.yml     # Singleton overlay: used by `just deploy`; host port, digest pin
 ├── docker-compose.postgres.yml   # Bundled-Postgres overlay; activates the postgres service when COMPOSE_PROFILES=db-bundled
-├── docker-compose.ssh.yml        # SSH agent forwarding overlay
+├── docker-compose.ssh-agent.yml  # SSH auth sidecar overlay (compose profile: ssh-agent)
+├── docker-compose.ssh-agent-legacy.yml  # Deprecated host-socket overlay (MASTER_SSH_AUTH_SOCK_PATH legacy mode)
 ├── docker-compose.ci.yml         # CI compose for the test image
 ├── docker-compose.master-agent.example.yml   # Master+agent example
 ├── docker-compose.multi-agent.example.yml    # Multi-agent example

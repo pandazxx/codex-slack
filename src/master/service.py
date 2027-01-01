@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 
+from .agent_runner import AGENT_SSH_SOCK
 from .registry import AgentRecord, AgentRegistry, utc_now_iso
 from .runtime_adapter import RuntimeAdapter
 
@@ -38,6 +39,7 @@ class MasterService:
         agent_claude_config_dir_path: str | None = None,
         agent_ssh_auth_sock_path: str | None = None,
         agent_ssh_known_hosts_path: str | None = None,
+        agent_ssh_agent_volume: str | None = None,
         git_user_name: str | None = None,
         git_user_email: str | None = None,
         default_agent_adapter: str = DEFAULT_AGENT_ADAPTER,
@@ -51,6 +53,7 @@ class MasterService:
         self._agent_claude_config_dir_path = agent_claude_config_dir_path
         self._agent_ssh_auth_sock_path = agent_ssh_auth_sock_path
         self._agent_ssh_known_hosts_path = agent_ssh_known_hosts_path
+        self._agent_ssh_agent_volume = agent_ssh_agent_volume
         self._git_user_name = git_user_name
         self._git_user_email = git_user_email
         self._default_agent_adapter = default_agent_adapter if default_agent_adapter in SUPPORTED_AGENT_ADAPTERS else DEFAULT_AGENT_ADAPTER
@@ -522,8 +525,8 @@ class MasterService:
             env["AGENT_GIT_USER_NAME"] = self._git_user_name
         if self._git_user_email:
             env["AGENT_GIT_USER_EMAIL"] = self._git_user_email
-        if self._agent_ssh_auth_sock_path:
-            env["SSH_AUTH_SOCK"] = "/run/ssh-agent.sock"
+        if self._agent_ssh_agent_volume or self._agent_ssh_auth_sock_path:
+            env["SSH_AUTH_SOCK"] = AGENT_SSH_SOCK
             env["GIT_SSH_COMMAND"] = self._agent_git_ssh_command()
         # CLAUDE_CONFIG_DIR is intentionally NOT set here. The entrypoint seeds
         # baked-in Claude config into a writable ~/.claude/ inside the workspace
@@ -564,8 +567,13 @@ class MasterService:
         mounts: list[str] = []
         if self._agent_codex_auth_json_path:
             mounts.append(f"{self._agent_codex_auth_json_path}:/run/secrets/codex_auth.json:ro")
-        if self._agent_ssh_auth_sock_path:
-            mounts.append(f"{self._agent_ssh_auth_sock_path}:/run/ssh-agent.sock")
+        if self._agent_ssh_agent_volume:
+            # Sidecar mode: named volume holds the socket directory. The Docker
+            # runtime accepts named-volume syntax here.
+            mounts.append(f"{self._agent_ssh_agent_volume}:/run/ssh-agent:ro")
+        elif self._agent_ssh_auth_sock_path:
+            # Legacy mode: file bind-mount at the canonical socket path.
+            mounts.append(f"{self._agent_ssh_auth_sock_path}:{AGENT_SSH_SOCK}:ro")
         if self._agent_ssh_known_hosts_path:
             mounts.append(f"{self._agent_ssh_known_hosts_path}:/run/secrets/ssh_known_hosts:ro")
         return mounts
@@ -577,11 +585,15 @@ class MasterService:
 
     def _master_git_env(self) -> dict[str, str]:
         env = os.environ.copy()
-        if self._agent_ssh_auth_sock_path:
-            env["SSH_AUTH_SOCK"] = "/ssh-agent"
-            LOGGER.info("master.git_env ssh_auth_sock=/ssh-agent (from %s)", self._agent_ssh_auth_sock_path)
+        if self._agent_ssh_agent_volume or self._agent_ssh_auth_sock_path:
+            env["SSH_AUTH_SOCK"] = AGENT_SSH_SOCK
+            LOGGER.info("master.git_env ssh_auth_sock=%s", AGENT_SSH_SOCK)
         else:
-            LOGGER.info("master.git_env ssh_auth_sock=none (MASTER_AGENT_SSH_AUTH_SOCK_PATH not set)")
+            # The base compose file sets SSH_AUTH_SOCK unconditionally; in off
+            # mode that path has no socket behind it, so drop it entirely
+            # rather than hand git a dangling agent path.
+            env.pop("SSH_AUTH_SOCK", None)
+            LOGGER.info("master.git_env ssh_auth_sock=none (no SSH source configured)")
         if self._agent_ssh_known_hosts_path:
             env["GIT_SSH_COMMAND"] = f"ssh -o UserKnownHostsFile={self._agent_ssh_known_hosts_path}"
             LOGGER.info("master.git_env GIT_SSH_COMMAND=ssh -o UserKnownHostsFile=%s", self._agent_ssh_known_hosts_path)

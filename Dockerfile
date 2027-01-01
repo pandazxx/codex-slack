@@ -20,6 +20,12 @@ ARG JUST_VERSION=1.40.0
 RUN curl --proto '=https' --tlsv1.2 -fsSL https://just.systems/install.sh \
     | bash -s -- --tag "${JUST_VERSION}" --to /usr/local/bin
 
+# Mount point of the shared ssh-agent socket volume. Must exist in the image
+# owned by appuser: a fresh named volume inherits the mountpoint's ownership,
+# and without this the volume is created root-owned, so the appuser sidecar
+# cannot bind its socket (same pattern as /home/appuser/.mr-deed/sessions).
+RUN install -d -o appuser -g appuser /run/ssh-agent
+
 USER appuser
 WORKDIR /opt/codex-slack
 
@@ -55,7 +61,8 @@ COPY --chown=appuser:appuser scripts ./scripts
 
 COPY --chown=appuser:appuser config ./config
 COPY --chown=appuser:appuser docs ./docs
-COPY --chown=appuser:appuser docker-compose.yml ./
+COPY --chown=appuser:appuser docker-compose.yml \
+    docker-compose.ssh-agent.yml docker-compose.ssh-agent-legacy.yml ./
 COPY --chown=appuser:appuser README.md BUILD.md USAGE.md ./
 COPY --chown=appuser:appuser docker/entrypoint.sh /usr/local/bin/bot-entrypoint
 RUN chmod +x /usr/local/bin/bot-entrypoint
@@ -80,5 +87,6 @@ RUN pip install --no-cache-dir pytest pytest-cov pytest-asyncio httpx
 USER appuser
 COPY --chown=appuser:appuser tests ./tests
 COPY --chown=appuser:appuser Dockerfile.agent-minimal ./Dockerfile.agent-minimal
+COPY --chown=appuser:appuser Dockerfile ./Dockerfile
 COPY --chown=appuser:appuser docker/entrypoint.sh ./docker/entrypoint.sh
 CMD ["python", "-m", "pytest"]

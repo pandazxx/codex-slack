@@ -15,7 +15,8 @@ See [`docs/test-plans/v3-core-uat.md`](../../test-plans/v3-core-uat.md) for user
 - For rootless Podman: mount `/run/user/<uid>/podman/podman.sock` and set `CONTAINER_RUNTIME=podman`.
 - `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code agents.
 - `GH_TOKEN` for private repository access (passed from master into agent containers).
-- Optional: `MASTER_SSH_AUTH_SOCK_PATH` — host path to an SSH agent socket for SSH-based Git auth.
+- Optional (SSH auth, recommended): `MASTER_SSH_KEY_DIR` + `COMPOSE_PROFILES=ssh-agent` — host directory of passphrase-less private keys; the `ssh-agent` compose profile starts a sidecar that loads them automatically. Keys survive master restarts and host reboots with no manual `ssh-add`. Layer `docker-compose.ssh-agent.yml` and set `MASTER_SSH_AGENT_VOLUME` to match.
+- Optional (SSH auth, **deprecated**): `MASTER_SSH_AUTH_SOCK_PATH` — legacy host path to an SSH agent socket. Scheduled for removal one minor release after PR #289 merges. Migrate to the `ssh-agent` profile instead.
 - Optional: `MASTER_SSH_KNOWN_HOSTS_PATH` — host path to `known_hosts`; if omitted, SSH defaults to `StrictHostKeyChecking=no`.
 - Docker/Podman socket accessible to master so it can spawn and stop agent containers.
 
@@ -102,12 +103,43 @@ Master will respawn the container on next startup if the workspace is not archiv
 
 ### Agent exits with SSH agent socket error
 
-If the mounted SSH auth sock becomes stale (e.g. agent was restarted with a new `SSH_AUTH_SOCK`):
+Agents check the socket at `/run/ssh-agent/agent.sock` during `stage_preflight` and fall back to `GH_TOKEN` when it is absent or unreachable.
+
+**Sidecar mode (recommended):** if the `ssh-agent` compose profile is active, the socket is owned by the sidecar container. Diagnose in this order:
+
+1. Confirm the profile is active: `COMPOSE_PROFILES` must include `ssh-agent` and `docker-compose.ssh-agent.yml` must be layered.
+2. Check the key directory is non-empty: `ls $MASTER_SSH_KEY_DIR` — the sidecar skips `*.pub`, `known_hosts`, `config`, and `authorized_keys` files.
+3. Tail sidecar logs: `docker compose logs ssh-agent` — look for `loaded <key>` or `FAILED to load`.
+4. Health check: `docker compose exec ssh-agent ssh-add -l` — exit 0 (keys loaded) or 1 (agent up, no keys) is healthy; exit 2 means the agent socket is not reachable.
+
+If the sidecar is healthy but agents still fail preflight, the socket volume may need a moment after sidecar restart; agents retry up to 5 × 1 s automatically before failing.
+
+**Legacy mode (deprecated):** if `MASTER_SSH_AUTH_SOCK_PATH` is set without the `ssh-agent` profile, the host SSH agent socket is bind-mounted. When the host agent restarts (new inode), the mount goes stale. The old workaround:
 ```bash
-# Re-export from live SSH_AUTH_SOCK and restart master
 export MASTER_SSH_AUTH_SOCK_PATH="$SSH_AUTH_SOCK"
 docker compose restart master
 ```
+does not work on headless hosts and is not a permanent fix. Migrate to the `ssh-agent` compose profile to eliminate this failure mode entirely.
+
+**Migrating existing deployments — two layers of stale state:**
+
+1. *Agent containers* freeze their environment at creation, and master skips
+   respawning agents that already exist (`respawn_skip reason=already_running`).
+   After switching SSH modes, force-recreate them:
+   `docker rm -f codex-agent-<workspace-id>` — master respawns on next use.
+2. *Resumed tool sessions* inside an agent keep the environment captured when
+   the session was first created (the CLI's shell state lives on the persistent
+   per-workspace volume, so it survives container recreation). Symptom: PID 1
+   and `docker exec` show the correct `SSH_AUTH_SOCK` while the session's shell
+   tool still sees the old one. Start a fresh session for the workspace; old
+   sessions can work around it by passing `SSH_AUTH_SOCK=/run/ssh-agent/agent.sock`
+   explicitly per command until rotated.
+3. *Workspace repos* may carry their own override from the legacy era: an
+   `"env": {"SSH_AUTH_SOCK": ...}` block in the repo's `.claude/settings.json`
+   (or a `.envrc`) re-pins every session in every topic of that workspace,
+   even in a fresh container. Sweep and remove:
+   `grep -rn "ssh-agent.sock" <repo>/.claude/ <repo>/.envrc` — the container
+   env now provides the correct socket path natively.
 
 ### Claude session expired
 

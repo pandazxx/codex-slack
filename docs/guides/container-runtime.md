@@ -29,7 +29,7 @@ Auth and config flow into agents through environment variables, not host file mo
 
 - `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude.
 - `GH_TOKEN` for GitHub HTTPS clone/push.
-- `MASTER_SSH_AUTH_SOCK_PATH` (host path) for SSH-based Git auth — master mounts the socket into each agent.
+- `MASTER_SSH_KEY_DIR` + `ssh-agent` compose profile for SSH-based Git auth — a sidecar loads the keys; the socket is shared to master and agents via a named volume (see SSH agent sidecar section below). `MASTER_SSH_AUTH_SOCK_PATH` is the legacy single-socket path; deprecated.
 
 ## Configuration env vars (most common)
 
@@ -64,51 +64,58 @@ export DOCKER_GID="$(stat -c '%g' "$CONTAINER_SOCKET_PATH")"
 podman compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
 ```
 
-## SSH agent forwarding (no private key inside the image)
+## SSH agent sidecar (no private key inside the image)
 
-Use SSH agent forwarding so the container authenticates to GitHub without copying any key material into the image or volume. Keys stay on the host, managed by `ssh-agent`.
+The recommended approach is the in-stack ssh-agent sidecar. Drop a passphrase-less private key into a host directory; the sidecar loads it automatically on start and reload, so SSH auth survives master restarts, sidecar restarts, and host reboots with no manual `ssh-add`.
 
 Host setup:
 
 ```bash
-eval "$(ssh-agent -s)"
-ssh-add ~/.ssh/id_ed25519
-ssh-add -l
-echo "$SSH_AUTH_SOCK"
+# Create a key directory and place a passphrase-less deploy key there
+mkdir -p /etc/codex-slack/ssh-keys
+cp ~/.ssh/id_ed25519 /etc/codex-slack/ssh-keys/
+# Confirm it has no passphrase (must exit 0)
+ssh-keygen -y -P "" -f /etc/codex-slack/ssh-keys/id_ed25519 >/dev/null && echo "passphrase-less OK"
 ```
 
-Bring up the dev stack with the SSH overlay:
+Add to `.env`:
+
+```bash
+MASTER_SSH_KEY_DIR=/etc/codex-slack/ssh-keys
+MASTER_SSH_AGENT_VOLUME=codex-slack-ssh-agent   # or ${BRANCH_SLUG}-ssh-agent for dev branch stacks
+COMPOSE_PROFILES=db-bundled,ssh-agent            # add ssh-agent to whatever profiles are already set
+```
+
+Bring up the stack with the sidecar overlay:
 
 ```bash
 docker compose \
   -f docker-compose.yml \
   -f docker-compose.dev.yml \
-  -f docker-compose.ssh.yml \
-  up --build -d
-```
-
-For Podman, layer all four files:
-
-```bash
-podman compose \
-  -f docker-compose.yml \
-  -f docker-compose.dev.yml \
-  -f docker-compose.podman.yml \
-  -f docker-compose.ssh.yml \
+  -f docker-compose.postgres.yml \
+  -f docker-compose.ssh-agent.yml \
   up --build -d
 ```
 
 Verify from inside the master container:
 
 ```bash
-docker exec -it codex-slack-master ssh -T git@github.com
+docker compose logs ssh-agent            # look for "loaded id_ed25519"
+docker compose exec ssh-agent ssh-add -l # list loaded identities; exit 1 means agent up, no keys
+docker compose exec master ssh -T git@github.com
 ```
 
 Notes:
 
-- `docker-compose.ssh.yml` mounts only `SSH_AUTH_SOCK` and `~/.ssh/known_hosts` (read-only).
-- If `~/.ssh/known_hosts` is missing, create it: `ssh-keyscan github.com >> ~/.ssh/known_hosts`.
-- If you re-launch `ssh-agent` (new socket), restart the stack so the mount picks up the new socket path.
+- Keys must be passphrase-less. `ssh-askpass` and passphrase-protected keys are not supported.
+- `known_hosts`, `config`, `authorized_keys`, and `*.pub` files in `MASTER_SSH_KEY_DIR` are automatically skipped, so you can point the directory at a `~/.ssh/`-shaped layout.
+- `MASTER_SSH_KNOWN_HOSTS_PATH` controls the separate known_hosts bind; if unset, SSH defaults to `StrictHostKeyChecking=no`. Create a known_hosts file with `ssh-keyscan github.com >> /etc/codex-slack/known_hosts` and set `MASTER_SSH_KNOWN_HOSTS_PATH=/etc/codex-slack/known_hosts`.
+- The socket path inside every container is `/run/ssh-agent/agent.sock`. The directory `/run/ssh-agent/` is a named volume mount; sidecar restarts recreate the socket file inside a stable directory inode.
+- For dev branch stacks using `just dev-up`, set `MASTER_SSH_KEY_DIR` and the justfile picks up the sidecar overlay automatically.
+
+### Legacy mode (deprecated)
+
+The old workflow — running `eval "$(ssh-agent -s)"`, `ssh-add`, and exporting `MASTER_SSH_AUTH_SOCK_PATH` — is still supported through `docker-compose.ssh-agent-legacy.yml` but is deprecated. It is subject to stale-inode failures whenever the host agent restarts (a bind-mounted socket file pins the inode; a restarted agent creates a new inode at the same path and the mount goes stale), and it cannot recover automatically on headless hosts. Scheduled for removal one minor release after PR #289 merges.
 
 ## Codex auth caching (when using the codex adapter)
 

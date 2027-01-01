@@ -37,6 +37,7 @@ class MasterSettings:
     notify_telegram_bot_token: str = ""
     notify_telegram_chat_id: str = ""
     notify_preview_chars: int = 200
+    master_ssh_agent_volume: str | None = None
 
     @property
     def attachment_max_size_bytes(self) -> int:
@@ -44,6 +45,23 @@ class MasterSettings:
 
     def effective_attachment_data_dir(self) -> str:
         return self.attachment_data_dir or f"{self.data_dir}/attachments"
+
+    @property
+    def effective_ssh_mode(self) -> str:
+        """Return the active SSH wiring mode: 'sidecar', 'legacy', or 'off'.
+
+        'sidecar' — MASTER_SSH_AGENT_VOLUME is set; the named-volume socket
+            is shared with master and all spawned agents (the new, stable mode).
+        'legacy'  — Only MASTER_SSH_AUTH_SOCK_PATH is set; a host socket file
+            is bind-mounted directly (deprecated; subject to stale-inode bug).
+        'off'     — No SSH source configured; agents use GH_TOKEN.
+        When both variables are set, sidecar wins and legacy is ignored.
+        """
+        if self.master_ssh_agent_volume:
+            return "sidecar"
+        if self.agent_ssh_auth_sock_path:
+            return "legacy"
+        return "off"
 
 
 def _parse_bool(raw_value: str) -> bool:
@@ -82,6 +100,9 @@ def load_master_settings() -> MasterSettings:
 
     agent_ssh_auth_sock_path = os.getenv("MASTER_SSH_AUTH_SOCK_PATH", "").strip() or None
     _log_env("MASTER_SSH_AUTH_SOCK_PATH", os.getenv("MASTER_SSH_AUTH_SOCK_PATH"))
+
+    master_ssh_agent_volume = os.getenv("MASTER_SSH_AGENT_VOLUME", "").strip() or None
+    _log_env("MASTER_SSH_AGENT_VOLUME", os.getenv("MASTER_SSH_AGENT_VOLUME"))
 
     agent_ssh_known_hosts_path = os.getenv("MASTER_SSH_KNOWN_HOSTS_PATH", "").strip() or None
     _log_env("MASTER_SSH_KNOWN_HOSTS_PATH", os.getenv("MASTER_SSH_KNOWN_HOSTS_PATH"))
@@ -157,12 +178,7 @@ def load_master_settings() -> MasterSettings:
     _log_env("MASTER_NOTIFY_PREVIEW_CHARS", os.getenv("MASTER_NOTIFY_PREVIEW_CHARS"))
     notify_preview_chars = int(raw_notify_preview_chars) if raw_notify_preview_chars else 200
 
-    LOGGER.info(
-        "master.env_load done data_dir=%s dry_run=%s mqtt=%s:%s runtime=%s master_url=%s",
-        data_dir, dry_run, mqtt_host, mqtt_port, container_runtime, master_url,
-    )
-
-    return MasterSettings(
+    settings = MasterSettings(
         data_dir=data_dir,
         dry_run=dry_run,
         agent_base_image=agent_base_image,
@@ -191,4 +207,26 @@ def load_master_settings() -> MasterSettings:
         notify_telegram_bot_token=notify_telegram_bot_token,
         notify_telegram_chat_id=notify_telegram_chat_id,
         notify_preview_chars=notify_preview_chars,
+        master_ssh_agent_volume=master_ssh_agent_volume,
     )
+
+    if settings.effective_ssh_mode == "sidecar" and agent_ssh_auth_sock_path:
+        LOGGER.warning(
+            "master.ssh_mode=sidecar MASTER_SSH_AUTH_SOCK_PATH=%s is set but ignored "
+            "(sidecar mode takes precedence via MASTER_SSH_AGENT_VOLUME)",
+            agent_ssh_auth_sock_path,
+        )
+    elif settings.effective_ssh_mode == "legacy":
+        LOGGER.warning(
+            "master.ssh_mode=legacy (MASTER_SSH_AUTH_SOCK_PATH) is deprecated and subject "
+            "to the stale-inode bug. Migrate to MASTER_SSH_KEY_DIR + ssh-agent sidecar. "
+            "See docs/design/stable-ssh-agent.md."
+        )
+
+    LOGGER.info(
+        "master.env_load done data_dir=%s dry_run=%s mqtt=%s:%s runtime=%s master_url=%s ssh_mode=%s",
+        data_dir, dry_run, mqtt_host, mqtt_port, container_runtime, master_url,
+        settings.effective_ssh_mode,
+    )
+
+    return settings

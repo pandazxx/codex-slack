@@ -1,0 +1,15 @@
+# DEPRECATED: Legacy ssh-agent overlay for operators using a host-side
+# ssh-agent via MASTER_SSH_AUTH_SOCK_PATH. This bind-mounts the host socket
+# file directly into master. It is subject to the stale-inode problem described
+# in docs/design/stable-ssh-agent.md and will be removed one minor release
+# after docs/decisions/0021-stable-ssh-agent-sidecar.md is merged.
+#
+# Migrate to the sidecar by:
+#   1. Creating a passphrase-less key file in a host directory.
+#   2. Setting MASTER_SSH_KEY_DIR to that directory in .env.
+#   3. Removing MASTER_SSH_AUTH_SOCK_PATH from .env.
+# See docs/guides/runbooks/master-agent.md for step-by-step instructions.
+services:
+  master:
+    volumes:
+      - ${MASTER_SSH_AUTH_SOCK_PATH:?MASTER_SSH_AUTH_SOCK_PATH must be set for the legacy ssh overlay}:/run/ssh-agent/agent.sock
